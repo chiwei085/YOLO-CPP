@@ -35,12 +35,18 @@ This gate is what the repo treats as release-readiness coverage.
 ## Asset Gate Rules
 
 - `unit`, `component`, and `adapter` tests are model-free by design
-- integration tests load the model assets under `tests/assets/models` and
-  skip when one cannot be loaded
+- integration tests load the models under `tests/assets/models` and skip when
+  one is missing; CI downloads them, so there they always run
 - parity runners report missing models as explicit skips instead of failing the
   regular `mcpp test` suite
 
-## Checked-In Assets
+## Model Assets
+
+The models are not checked in. `tools/fetch_models.sh` downloads them from the
+[yolo_models_repo releases](https://github.com/chiwei085/yolo_models_repo/releases)
+and verifies them against `tests/assets/models/SHA256SUMS`. They are exports
+of Ultralytics' pretrained `yolov8n` weights (AGPL-3.0), which is why they
+live outside this MIT-licensed repository.
 
 Current model-backed tasks use:
 

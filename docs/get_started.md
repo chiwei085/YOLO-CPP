@@ -13,9 +13,11 @@ start using it from your own C++ code.
 ## Detect Objects in an Image
 
 This is [`examples/detect_image.cpp`](../examples/detect_image.cpp) in short.
-Run it on the bundled model and image to see real detections:
+Run it on the test model and the bundled image to see real detections
+(`tools/fetch_models.sh` downloads the test models once):
 
 ```bash
+tools/fetch_models.sh
 mcpp run detect_image -- tests/assets/models/yolov8n.onnx examples/assets/detect_demo.jpg
 ```
 

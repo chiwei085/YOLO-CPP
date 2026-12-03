@@ -21,6 +21,7 @@ trap 'rm -rf "$work"' EXIT
 rm -rf "$dist"
 mkdir -p "$dist"
 
+tools/fetch_models.sh
 model=$root/tests/assets/models/yolov8n.onnx
 image=$root/examples/assets/detect_demo.jpg
 

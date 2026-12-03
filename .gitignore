@@ -9,3 +9,7 @@ tests/assets/baselines/
 # YOLO model weight
 *.pt
 dist/
+
+# Test models: downloaded by tools/fetch_models.sh
+tests/assets/models/*.onnx
+tests/assets/models/*.part

@@ -118,6 +118,13 @@ of the Python `onnxruntime` package on the same machine.
 - Builds are CPU-only. The CUDA and TensorRT provider branches, which were
   never built or tested, were removed.
 - New `yolo_cpp_bench` tool for timing a pipeline's stages.
+- The test models are no longer in the repository (and were removed from its
+  history, which shrinks a clone from about 53 MB to a few MB).
+  `tools/fetch_models.sh` downloads them from the
+  [yolo_models_repo releases](https://github.com/chiwei085/yolo_models_repo/releases)
+  and verifies their checksums; CI caches them. They are exports of
+  Ultralytics' AGPL-3.0 weights and do not belong in an MIT repository.
+- The repository is under the MIT license.
 
 ### Internal
 

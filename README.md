@@ -81,7 +81,8 @@ Class names and the task are read from the exported file.
 yoco predict /path/to/model.onnx /path/to/image.jpg --save output.jpg
 ```
 
-Output for `yolov8n.onnx` on `examples/assets/detect_demo.jpg`:
+Output for `yolov8n.onnx` (from `tools/fetch_models.sh`) on
+`examples/assets/detect_demo.jpg`:
 
 ```text
 examples/assets/detect_demo.jpg:
@@ -208,9 +209,16 @@ Test layers:
 Each directory is one test program compiled as a single translation unit: a new
 `test_*.cpp` must be added to that directory's `all.cpp` (CI checks this).
 
-`unit` / `component` / `adapter` tests are model-free. Integration tests load
-the ONNX assets under `tests/assets/models/` and skip when one cannot be
-loaded.
+`unit` / `component` / `adapter` tests are model-free. Integration tests,
+parity checks and the release check use the ONNX models under
+`tests/assets/models/`, which are not part of the repository: download them
+once with
+
+```bash
+tools/fetch_models.sh
+```
+
+Integration tests skip when a model is missing.
 
 More detail lives in [`tests/README.md`](tests/README.md).
 

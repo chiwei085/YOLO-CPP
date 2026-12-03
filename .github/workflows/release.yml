@@ -23,6 +23,15 @@ jobs:
       - name: Check the tag matches the package version
         run: test "v$(sed -n 's/^version *= *"\(.*\)"/\1/p' mcpp.toml | head -1)" = "$GITHUB_REF_NAME"
 
+      - name: Cache test models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/assets/models/*.onnx
+          key: models-${{ hashFiles('tests/assets/models/SHA256SUMS') }}
+
+      - name: Fetch test models
+        run: tools/fetch_models.sh
+
       - name: Run model-free tests
         uses: mcpp-community/mcpp/.github/actions/project-test@11824df1e61b4e193c1e0d5a556e5c98bf942fd8 # main as of 2026-12-03
         with:
