@@ -8,3 +8,4 @@ tests/assets/baselines/
 *.zip
 # YOLO model weight
 *.pt
+dist/

@@ -109,6 +109,36 @@ Declared in `yolo/core/model_spec.hpp` and `yolo/core/session_options.hpp`.
 - `labels`
 - `valid()`
 
+`task` is a hint: when the model file states its task (Ultralytics exports do),
+that is used. `labels` left empty are filled from the model file's class names.
+
+Image files: `yolo::load_image(path)` in `yolo/image_io.hpp` decodes JPEG, PNG,
+BMP and PPM into a `yolo::Image` (RGB), whose `view()` is the `ImageView` the
+pipeline takes. `yolo::save_image(image, path)` writes a PNG or JPEG.
+
+Visualization: `yolo::draw(image, result, options)` in `yolo/visualize.hpp`
+draws any task's result (or the `InferenceResult` of `run()`) onto an `rgb8` /
+`bgr8` `yolo::Image`. It follows Ultralytics' `Results.plot()`: the same class
+and pose palettes, default line width, label placement, mask blending and draw
+order, so the output looks like the Python one. It returns the result's error
+if inference failed.
+
+`yolo::DrawOptions` carries the options `plot()` has, with the same defaults:
+
+- `conf`: show the score beside the label
+- `line_width`: `0` derives it from the image size
+- `font_size`: `0` derives it from the image size
+- `font`: path of a TrueType font file; text is then antialiased and can be
+  any language the font covers. Empty uses a built-in ASCII bitmap font. A
+  file that cannot be loaded is an error
+- `kpt_radius`, `kpt_line`: keypoint size, and whether to draw the skeleton
+  (17-keypoint poses only, as in Ultralytics)
+- `labels`, `boxes`, `masks`, `probs`: what to draw
+- `color_mode`: `by_class` or `by_instance`
+- `txt_color`: text color where the palette does not fix it
+
+As in Ultralytics, labels are not moved apart when boxes overlap.
+
 `yolo::SessionOptions` fields:
 
 - `intra_op_threads`
@@ -118,6 +148,18 @@ Declared in `yolo/core/model_spec.hpp` and `yolo/core/session_options.hpp`.
 - `enable_fp16`
 - `graph_optimization`
 - `providers`
+
+Builds are CPU-only: a provider other than `cpu` is rejected when the session is
+created, and `enable_fp16` has no effect on the CPU provider.
+
+Threading: a pipeline keeps no per-call state, so one pipeline may be called
+from several threads at once (ONNX Runtime's `Run` is thread-safe). Each call
+already uses `intra_op_threads` cores, so for several camera streams share one
+pipeline, or give each its own with a smaller `intra_op_threads`.
+
+Inputs are validated: an `ImageView` whose buffer is smaller than its size and
+stride declare is rejected, and confidence and NMS IoU thresholds must lie in
+`[0, 1]`.
 
 Related enums and structs:
 

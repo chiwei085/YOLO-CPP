@@ -1,0 +1,38 @@
+name: Release
+
+# Pushing a tag v<version> builds the `yolo` command and the prebuilt SDK and
+# attaches both to a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish archives
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag matches the package version
+        run: test "v$(sed -n 's/^version *= *"\(.*\)"/\1/p' mcpp.toml | head -1)" = "$GITHUB_REF_NAME"
+
+      - name: Run model-free tests
+        uses: mcpp-community/mcpp/.github/actions/project-test@11824df1e61b4e193c1e0d5a556e5c98bf942fd8 # main as of 2026-12-03
+        with:
+          args: unit component adapter
+          name: mcpp-test-store-release
+
+      - name: Build and check the archives
+        run: tools/release/package.sh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --title "$GITHUB_REF_NAME" --generate-notes

@@ -192,10 +192,21 @@ Result<std::vector<float>> decode_classification_scores(
     std::vector<float> scores(values_result.value->begin(),
                               values_result.value->begin() +
                                   decode_spec.class_count);
-    if (decode_spec.score_kind != ClassificationScoreKind::probabilities) {
-        // Logits, or unknown: keep the public API stable by exposing
-        // probabilities even when the adapter cannot prove whether the source
-        // tensor was already normalized.
+    // Ultralytics classification exports end in a softmax, so an output whose
+    // name says nothing is checked: values that already form a distribution
+    // are left alone, anything else is treated as logits.
+    bool normalized =
+        decode_spec.score_kind == ClassificationScoreKind::probabilities;
+    if (decode_spec.score_kind == ClassificationScoreKind::unknown) {
+        float sum = 0.0F;
+        normalized = true;
+        for (const float score : scores) {
+            normalized = normalized && score >= 0.0F && score <= 1.0F;
+            sum += score;
+        }
+        normalized = normalized && std::abs(sum - 1.0F) < 1e-3F;
+    }
+    if (!normalized) {
         softmax_in_place(scores);
     }
 

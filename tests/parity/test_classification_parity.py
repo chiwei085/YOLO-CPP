@@ -25,12 +25,14 @@ class ClassificationParityTest(unittest.TestCase):
             cpp_topk = [item["class_id"] for item in cpp_image["classes"][:5]]
             self.assertEqual(python_topk, cpp_topk)
 
-            for python_score, cpp_score in zip(
-                python_image["scores"][:5], cpp_image["scores"][:5]
+            # The scores of the top classes: the head of the full score list is
+            # near zero for both sides whatever the normalization.
+            for python_class, cpp_class in zip(
+                python_image["classes"][:5], cpp_image["classes"][:5]
             ):
                 self.assertAlmostEqual(
-                    python_score,
-                    cpp_score,
+                    python_class["score"],
+                    cpp_class["score"],
                     delta=tolerances["score_delta"],
                 )
 

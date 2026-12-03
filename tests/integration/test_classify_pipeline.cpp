@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <vector>
 
 #include "../test_utils.hpp"
@@ -13,9 +14,11 @@ std::unique_ptr<yolo::Pipeline> require_classify_pipeline() {
         .path = yolo::test::classify_model_path,
         .task = yolo::TaskKind::classify,
     });
-    if (!pipeline_result.ok()) {
-        SKIP(pipeline_result.error.message);
+    // Only a missing asset skips; a model that fails to load is a failure.
+    if (!std::filesystem::exists(yolo::test::classify_model_path)) {
+        SKIP("model asset is missing");
     }
+    REQUIRE(pipeline_result.ok());
 
     return std::move(*pipeline_result.value);
 }

@@ -11,10 +11,10 @@
 #include <variant>
 #include <vector>
 
-#include "ppm_loader/image_ppm.hpp"
 #include "support/cli.hpp"
 #include "yolo/detail/image_preprocess.hpp"
 #include "yolo/facade.hpp"
+#include "yolo/image_io.hpp"
 
 namespace
 {
@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
 
     const int iterations = argc > 4 ? std::max(1, std::atoi(argv[4])) : 50;
 
-    auto image_result = examples::load_ppm_image(argv[3]);
+    auto image_result = yolo::load_image(argv[3]);
     if (!image_result.ok()) {
         return examples::print_error(image_result.error);
     }

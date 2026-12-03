@@ -7,79 +7,133 @@ Minimal YOLO runtime in C++20 with a small facade API and task coverage for
 
 - supports `detect`, `classify`, `seg`, `pose`, and `obb`
 - includes integration tests and parity tooling
-- includes both minimal examples and OpenCV visualization examples
+- reads JPEG / PNG directly, and class names from the model file
+- draws results onto the image (boxes, labels, masks, skeletons) and saves it
+- no dependency beyond ONNX Runtime
 
-## Prerequisites
+## Install
 
-- [mcpp](https://github.com/mcpp-community/mcpp) (`xlings install mcpp -y`)
+Linux x86_64. Pick the one that matches how you want to use it.
 
-mcpp fetches the toolchain (GCC 16) and the dependencies declared in [`mcpp.toml`](mcpp.toml).
+### The `yolo` command
+
+Download `yolo-<version>-linux-x86_64.tar.gz` from the
+[releases](https://github.com/chiwei085/YOLO-CPP/releases) and unpack it. It
+carries every library it needs; nothing else has to be installed.
+
+```bash
+./yolo predict /path/to/model.onnx /path/to/image.jpg --save output.jpg
+./yolo info /path/to/model.onnx
+./yolo predict --help
+```
+
+`predict` prints one line per result and, with `--save`, writes the annotated
+image. The task is read from the model, so the same command serves detect,
+classify, segment, pose and obb models.
+
+### In a C++ project built with mcpp
+
+```toml
+[dependencies]
+yolo_cpp = { git = "https://github.com/chiwei085/YOLO-CPP.git", tag = "v0.2.0" }
+```
+
+[`examples/consumer`](examples/consumer) is a complete project that does this.
+
+### In a C++ project built with CMake (or anything else)
+
+Download `yolo_cpp-sdk-<version>-linux-x86_64.tar.gz` from the releases. It
+holds the headers, `libyolo_cpp.a`, ONNX Runtime, and CMake and pkg-config
+files.
+
+```cmake
+find_package(yolo_cpp REQUIRED)   # -DCMAKE_PREFIX_PATH=/path/to/yolo_cpp-sdk-...
+target_link_libraries(app PRIVATE yolo_cpp::yolo_cpp)
+```
+
+Without CMake: `pkg-config --cflags --libs yolo_cpp` with `PKG_CONFIG_PATH`
+set to the SDK's `lib/pkgconfig`. The library needs C++20; it is built with
+GCC 16 and checked with GCC 13.
+
+### From source
+
+Install [mcpp](https://github.com/mcpp-community/mcpp)
+(`xlings install mcpp -y`). It fetches the toolchain (GCC 16) and the
+dependencies declared in [`mcpp.toml`](mcpp.toml). `mcpp build` builds the
+library, the `yolo` command, the examples and the tools;
+`tools/release/package.sh` builds the two release archives into `dist/`.
 
 ## Quick Start
 
-### Minimal Route
-
-Build the library, the PPM examples, and the tools:
+Run detect on a `jpg` / `png`:
 
 ```bash
-mcpp build
+mcpp run detect_image -- /path/to/model.onnx /path/to/image.jpg
 ```
 
-Run detect:
+Output for `yolov8n.onnx` on `examples/assets/detect_demo.jpg`:
+
+```text
+detections: 4
+dog score=0.932301 box=(130.55, 218.268, 177.96, 322.101)
+bicycle score=0.896984 box=(131.968, 134.547, 436.193, 285.017)
+car score=0.617237 box=(467.003, 75.9704, 225.617, 95.6761)
+truck score=0.473041 box=(467.22, 75.2828, 225.853, 96.6499)
+```
+
+Boxes are `x, y, width, height` in pixels of the original image. Class names
+come from the model file. A third argument sets the confidence threshold:
 
 ```bash
-mcpp run detect_image -- /path/to/model.onnx /path/to/image.ppm
+mcpp run detect_image -- /path/to/model.onnx /path/to/image.jpg 0.6
 ```
 
-Run classify:
+Classification works the same way:
 
 ```bash
-mcpp run classify_image -- /path/to/model.onnx /path/to/image.ppm
+mcpp run classify_image -- /path/to/model.onnx /path/to/image.jpg
 ```
 
-If your input starts as `jpg` / `png`, convert it first:
+To use your own model, export it from Ultralytics and pass its path:
 
 ```bash
-magick input.jpg output.ppm
+yolo export model=your_weights.pt format=onnx
 ```
 
-### OpenCV Visualization Route
+Images may be JPEG, PNG, BMP or PPM. Using the library from your own code is
+covered in [Get Started](docs/get_started.md).
 
-This route is intentionally a local demo path, not part of the core library
-baseline. The core `yolo_cpp` target stays renderer-agnostic; OpenCV is only
-pulled in by the `opencv` feature, which adds these example executables.
+### Visualization
+
+Drawing results is part of the library (`yolo::draw`, `yolo::save_image`), with
+no extra dependency. `visualize_image` works with any of the five tasks:
 
 ```bash
-mcpp build --features opencv
+mcpp run visualize_image -- /path/to/model.onnx /path/to/image.jpg output.jpg [confidence] [font.ttf]
 ```
 
-Run detect with saved output:
+In code:
 
-```bash
-mcpp run detect_opencv_viz --features opencv -- \
-  /path/to/yolov8n.onnx \
-  examples/assets/detect_demo.jpg \
-  test1.detect.jpg
+```cpp
+yolo::Image image = *yolo::load_image("image.jpg").value;
+yolo::draw(image, pipeline->run(image.view()));
+yolo::save_image(image, "output.jpg");
 ```
 
-Run pose with saved output:
+The output follows Ultralytics' `Results.plot()` (palettes, sizes, label
+placement), and `yolo::DrawOptions` has the same options. Set
+`DrawOptions::font` to a TrueType file for antialiased text in any language;
+without one a built-in bitmap font is used.
 
-```bash
-mcpp run pose_opencv_viz --features opencv -- \
-  /path/to/yolov8n-pose.onnx \
-  examples/assets/pose_demo.jpg \
-  test2.pose.jpg
-```
+Example outputs (`yolov8n`, `yolov8n-seg`, `yolov8n-pose`, confidence 0.5):
 
-These examples load `jpg` / `png` directly and save annotated output images.
+![Detect example](docs/images/examples/detect.jpg)
 
-Example outputs:
+![Segmentation example](docs/images/examples/seg.jpg)
 
-![Detect OpenCV Example](docs/images/examples/detect_opencv_viz_test1.jpg)
+![Pose example](docs/images/examples/pose.jpg)
 
-![Pose OpenCV Example](docs/images/examples/pose_opencv_viz_test2.jpg)
-
-The source layout and helper split for both routes is summarized in
+The source layout of the examples is summarized in
 [`examples/README.md`](examples/README.md).
 
 ## Build Notes
@@ -151,3 +205,7 @@ uv run python tests/parity/run_obb_debug.py
 More detail lives in [`tests/parity/README.md`](tests/parity/README.md),
 [`tools/README.md`](tools/README.md), and
 [`docs/README.md`](docs/README.md).
+
+## License
+
+[MIT](LICENSE)

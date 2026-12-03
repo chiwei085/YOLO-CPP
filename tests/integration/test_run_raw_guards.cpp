@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+
 #include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
@@ -12,9 +14,11 @@ TEST_CASE("run_raw surfaces preprocess guard failures on empty image",
         .path = yolo::test::detect_model_path,
         .task = yolo::TaskKind::detect,
     });
-    if (!pipeline_result.ok()) {
-        SKIP(pipeline_result.error.message);
+    // Only a missing asset skips; a model that fails to load is a failure.
+    if (!std::filesystem::exists(yolo::test::detect_model_path)) {
+        SKIP("model asset is missing");
     }
+    REQUIRE(pipeline_result.ok());
 
     const auto raw = (*pipeline_result.value)->run_raw(yolo::ImageView{});
 

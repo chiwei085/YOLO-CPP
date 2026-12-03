@@ -1,10 +1,11 @@
 #pragma once
 
-#include <cstddef>
 #include <iostream>
-#include <string_view>
+#include <optional>
+#include <string>
 
 #include "yolo/core/error.hpp"
+#include "yolo/core/types.hpp"
 
 namespace examples
 {
@@ -32,14 +33,10 @@ inline int print_error(const yolo::Error& error) {
     return 1;
 }
 
-inline void print_pipeline_summary(std::string_view adapter_name,
-                                   std::string_view task_name,
-                                   std::size_t input_count,
-                                   std::size_t output_count) {
-    std::cout << "adapter: " << adapter_name << '\n';
-    std::cout << "task: " << task_name << '\n';
-    std::cout << "inputs: " << input_count << ", outputs: " << output_count
-              << '\n';
+// A class's name, or its ID when the model carries no names.
+inline std::string class_name(const std::optional<std::string>& label,
+                              yolo::ClassId class_id) {
+    return label.value_or("class " + std::to_string(class_id));
 }
 
 }  // namespace examples

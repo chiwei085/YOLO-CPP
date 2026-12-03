@@ -20,6 +20,13 @@ TEST_CASE("detection postprocess filtering handles empty and low-confidence inpu
         yolo::DetectionOptions{.confidence_threshold = 0.5F},
         yolo::test::detect_model());
     CHECK(low.empty());
+
+    const auto none_wanted = yolo::detail::postprocess_detections(
+        {{.bbox = {0.0F, 0.0F, 10.0F, 10.0F}, .score = 0.9F, .class_id = 0}},
+        yolo::test::direct_record(),
+        yolo::DetectionOptions{.max_detections = 0},
+        yolo::test::detect_model());
+    CHECK(none_wanted.empty());
 }
 
 TEST_CASE("detection postprocess filtering keeps valid proposals by class",

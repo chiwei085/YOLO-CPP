@@ -232,6 +232,30 @@ Result<PreprocessedImage> preprocess_image(const ImageView& image,
                 ErrorContext{.component = std::string{"image_preprocess"}})};
     }
 
+    // The view comes from the caller: make sure its buffer holds the image it
+    // declares before anything reads through it.
+    const std::ptrdiff_t row_bytes =
+        static_cast<std::ptrdiff_t>(image.size.width) * image.channels();
+    const std::size_t required_bytes =
+        static_cast<std::size_t>(image.stride_bytes) *
+            static_cast<std::size_t>(image.size.height - 1) +
+        static_cast<std::size_t>(row_bytes);
+    if (image.stride_bytes < row_bytes || image.bytes.size() < required_bytes) {
+        return {.error = make_error(
+                    ErrorCode::invalid_argument,
+                    "Input image buffer is smaller than its size and stride "
+                    "declare.",
+                    ErrorContext{
+                        .component = std::string{"image_preprocess"},
+                        .expected = "stride >= " + std::to_string(row_bytes) +
+                                    ", " + std::to_string(required_bytes) +
+                                    " bytes",
+                        .actual = "stride " +
+                                  std::to_string(image.stride_bytes) + ", " +
+                                  std::to_string(image.bytes.size()) + " bytes",
+                    })};
+    }
+
     if (policy.target_size.empty()) {
         return {.error = make_error(ErrorCode::invalid_argument,
                                     "Preprocess target size must not be empty.",

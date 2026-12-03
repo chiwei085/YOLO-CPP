@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "../support/json_dump.hpp"
-#include "ppm_loader/image_ppm.hpp"
 #include "support/cli.hpp"
 #include "yolo/facade.hpp"
+#include "yolo/image_io.hpp"
 
 namespace
 {
@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
             json << ',';
         }
 
-        auto image_result = examples::load_ppm_image(argv[index]);
+        auto image_result = yolo::load_image(argv[index]);
         if (!image_result.ok()) {
             return examples::print_error(image_result.error);
         }

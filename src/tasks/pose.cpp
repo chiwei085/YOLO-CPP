@@ -282,7 +282,8 @@ std::vector<PoseDetection> postprocess_poses(
     std::vector<PoseDetection> poses{};
     poses.reserve(std::min(options.max_detections, candidates.size()));
     std::vector<bool> suppressed(candidates.size(), false);
-    for (std::size_t i = 0; i < candidates.size(); ++i) {
+    for (std::size_t i = 0;
+         i < candidates.size() && poses.size() < options.max_detections; ++i) {
         if (suppressed[i]) {
             continue;
         }
@@ -304,10 +305,6 @@ std::vector<PoseDetection> postprocess_poses(
             .label = label_for(spec, candidates[i].class_id),
             .keypoints = std::move(keypoints),
         });
-        if (poses.size() >= options.max_detections) {
-            break;
-        }
-
         for (std::size_t j = i + 1; j < candidates.size(); ++j) {
             if (suppressed[j]) {
                 continue;

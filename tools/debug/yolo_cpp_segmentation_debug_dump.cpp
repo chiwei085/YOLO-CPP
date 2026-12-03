@@ -14,13 +14,13 @@
 #include <vector>
 
 #include "../support/json_dump.hpp"
-#include "ppm_loader/image_ppm.hpp"
 #include "support/cli.hpp"
 #include "yolo/adapters/ultralytics.hpp"
 #include "yolo/detail/engine.hpp"
 #include "yolo/detail/image_preprocess.hpp"
 #include "yolo/detail/segmentation_runtime.hpp"
 #include "yolo/detail/task_runtime_utils.hpp"
+#include "yolo/image_io.hpp"
 
 namespace
 {
@@ -291,7 +291,7 @@ int main(int argc, char** argv) {
         return examples::print_error(engine_result.error);
     }
 
-    auto image_result = examples::load_ppm_image(image_path);
+    auto image_result = yolo::load_image(image_path);
     if (!image_result.ok()) {
         return examples::print_error(image_result.error);
     }

@@ -65,4 +65,21 @@ TEST_CASE("preprocess rejects empty images", "[unit][preprocess]") {
     CHECK(result.error.code == yolo::ErrorCode::invalid_argument);
 }
 
+TEST_CASE("preprocess rejects a buffer smaller than the declared image",
+          "[unit][preprocess]") {
+    auto image =
+        yolo::test::make_bgr_image({2, 2}, std::vector<std::uint8_t>(12, 0));
+    auto view = image.view();
+    view.size = {2, 3};
+    CHECK(yolo::detail::preprocess_image(
+              view, yolo::make_detection_preprocess_policy({4, 4}))
+              .error.code == yolo::ErrorCode::invalid_argument);
+
+    view = image.view();
+    view.stride_bytes = 3;
+    CHECK(yolo::detail::preprocess_image(
+              view, yolo::make_detection_preprocess_policy({4, 4}))
+              .error.code == yolo::ErrorCode::invalid_argument);
+}
+
 }  // namespace

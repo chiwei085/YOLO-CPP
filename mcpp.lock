@@ -5,6 +5,12 @@
 # file must not change depending on which command ran last.
 version = 2
 
+[package."compat.CLI11"]
+namespace = "compat"
+version = "2.7.2"
+source  = "index+compat@2.7.2"
+hash    = "fnv1a:4fc99045c0742cae"
+
 [package."compat.onnxruntime"]
 namespace = "compat"
 version = "1.25.1"

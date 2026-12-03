@@ -42,7 +42,7 @@ OBB_DEBUG_STAGES = (
 
 PARITY_TOLERANCES: dict[str, dict[str, float]] = {
     "detect": {"count_delta": 2.0, "score_delta": 0.15, "bbox_delta": 6.0},
-    "classify": {"score_delta": 0.1},
+    "classify": {"score_delta": 0.02},
     "seg": {
         "count_delta": 1.0,
         "score_delta": 0.2,

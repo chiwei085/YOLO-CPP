@@ -6,6 +6,7 @@
 #include "test_classification_semantics.cpp"  // NOLINT(bugprone-suspicious-include)
 #include "test_image_preprocess.cpp"  // NOLINT(bugprone-suspicious-include)
 #include "test_image_resize.cpp"      // NOLINT(bugprone-suspicious-include)
+#include "test_model_metadata.cpp"    // NOLINT(bugprone-suspicious-include)
 #include "test_pipeline_info.cpp"     // NOLINT(bugprone-suspicious-include)
 #include "test_task_common_input_selection.cpp"  // NOLINT(bugprone-suspicious-include)
 #include "test_task_common_metadata.cpp"  // NOLINT(bugprone-suspicious-include)

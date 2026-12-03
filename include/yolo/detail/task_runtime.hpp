@@ -52,6 +52,26 @@ public:
             return;
         }
 
+        if constexpr (requires {
+                          options_.confidence_threshold;
+                          options_.nms_iou_threshold;
+                      }) {
+            // Written so that NaN fails too.
+            const auto in_unit_range = [](float value) {
+                return value >= 0.0F && value <= 1.0F;
+            };
+            if (!in_unit_range(options_.confidence_threshold) ||
+                !in_unit_range(options_.nms_iou_threshold)) {
+                init_error_ = make_error(
+                    ErrorCode::invalid_argument,
+                    std::string{Traits::display_name} +
+                        " confidence and NMS IoU thresholds must be within "
+                        "[0, 1].",
+                    ErrorContext{.component = std::string{Traits::component}});
+                return;
+            }
+        }
+
         auto decode_spec_result = Traits::decode_spec(binding_);
         if (!decode_spec_result.ok()) {
             init_error_ = std::move(decode_spec_result.error);
@@ -80,6 +100,10 @@ public:
             return std::make_unique<TaskRuntime>(
                 std::move(spec), std::move(session), std::move(options),
                 std::move(loaded.error));
+        }
+
+        if (spec.labels.empty()) {
+            spec.labels = (*loaded.value)->description().labels;
         }
 
         auto binding_result =

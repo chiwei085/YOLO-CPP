@@ -4,43 +4,20 @@
 
 ## Routes
 
-- `ppm_loader/`
-  Minimal end-to-end examples that use the repo's tiny PPM helper.
-- `opencv_viz/`
-  Visualization examples that load `jpg` / `png` with OpenCV and save annotated
-  output images.
+- `detect_image.cpp`, `classify_image.cpp`
+  Minimal end-to-end examples: read a `jpg` / `png` with the library's own
+  `yolo::load_image`, run, print the results. No extra dependency.
+- `visualize_image.cpp`
+  Runs any supported model, draws the result with `yolo::draw` and saves it
+  with `yolo::save_image`.
+- `consumer/`
+  A separate project that uses the library as a dependency, with both an
+  `mcpp.toml` and a `CMakeLists.txt` (for the prebuilt SDK). Start here when
+  adding yolo_cpp to your own project.
 - `assets/`
   Demo input images used by the example commands in the top-level README.
-- `support/`
-  Shared helpers used by the example entry points, including CLI utilities and
-  OpenCV-specific support code.
+- `support/cli.hpp`
+  Error printing shared by the examples.
 
-## PPM Loader Route
-
-Programs:
-
-- `ppm_loader/detect_image.cpp`
-- `ppm_loader/classify_image.cpp`
-
-Helper:
-
-- `ppm_loader/image_ppm.hpp`
-
-Use this route when you want the smallest possible example and are happy to
-feed `.ppm` images.
-
-## OpenCV Visualization Route
-
-Programs:
-
-- `opencv_viz/detect_image.cpp`
-- `opencv_viz/pose_image.cpp`
-
-Helpers:
-
-- `support/opencv_io.hpp`
-- `support/opencv_overlay.hpp`
-- `support/coco_labels.hpp`
-
-Use this route when you want direct `jpg` / `png` input, COCO labels for
-detection, and annotated output images for docs or demos.
+Class names shown by every example come from the model file; a model without
+names shows `class <id>`.

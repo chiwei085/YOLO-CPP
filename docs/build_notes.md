@@ -27,8 +27,3 @@ that pulled standalone ONNX archives into the executable.
 There is no GPU ONNX Runtime package in the mcpp index yet, so the mcpp build
 is CPU-only. Requesting the `cuda` or `tensorrt` provider returns an
 unsupported-provider error.
-
-## Optional OpenCV Examples
-
-`mcpp build --features opencv` pulls `opencv.opencv` 5.0.0 (built from source)
-and adds `detect_opencv_viz` and `pose_opencv_viz`.

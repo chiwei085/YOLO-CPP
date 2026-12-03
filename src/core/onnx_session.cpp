@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -298,12 +299,54 @@ private:
 
 }  // namespace
 
+std::vector<std::string> parse_class_names(std::string_view names) {
+    std::vector<std::string> labels{};
+    std::size_t at = 0;
+    while (true) {
+        // "<index>: '<name>'"; names are stored in index order.
+        at = names.find(':', at);
+        if (at == std::string_view::npos) {
+            return labels;
+        }
+        at = names.find_first_not_of(' ', at + 1);
+        if (at == std::string_view::npos ||
+            (names[at] != '\'' && names[at] != '"')) {
+            return {};
+        }
+
+        const char quote = names[at++];
+        std::string label{};
+        for (; at < names.size() && names[at] != quote; ++at) {
+            if (names[at] == '\\' && at + 1 < names.size()) {
+                ++at;
+            }
+            label.push_back(names[at]);
+        }
+        if (at >= names.size()) {
+            return {};
+        }
+
+        labels.push_back(std::move(label));
+        ++at;
+    }
+}
+
 Result<std::unique_ptr<OnnxSession>> OnnxSession::create(
     const ModelSpec& spec, const SessionOptions& session_options) {
     if (spec.path.empty()) {
         return {.error = make_error(
                     ErrorCode::invalid_argument,
                     "Model path must not be empty.",
+                    ErrorContext{.component = std::string{"onnx_session"}})};
+    }
+
+    if (!std::filesystem::exists(spec.path)) {
+        return {.error = make_error(
+                    ErrorCode::io_error,
+                    "Model file not found: '" +
+                        std::filesystem::absolute(spec.path).string() +
+                        "'. Export one with: yolo export model=yolov8n.pt "
+                        "format=onnx",
                     ErrorContext{.component = std::string{"onnx_session"}})};
     }
 
@@ -351,6 +394,26 @@ Result<std::unique_ptr<OnnxSession>> OnnxSession::create(
                 return {.error = std::move(info_result.error)};
             }
             description.outputs.push_back(std::move(*info_result.value));
+        }
+
+        const Ort::ModelMetadata metadata = session.GetModelMetadata();
+        if (const auto task =
+                metadata.LookupCustomMetadataMapAllocated("task", allocator)) {
+            static constexpr std::pair<std::string_view, TaskKind> tasks[] = {
+                {"detect", TaskKind::detect},
+                {"classify", TaskKind::classify},
+                {"segment", TaskKind::seg},
+                {"pose", TaskKind::pose},
+                {"obb", TaskKind::obb}};
+            for (const auto& [name, kind] : tasks) {
+                if (name == task.get()) {
+                    description.task = kind;
+                }
+            }
+        }
+        if (const auto names =
+                metadata.LookupCustomMetadataMapAllocated("names", allocator)) {
+            description.labels = parse_class_names(names.get());
         }
 
         Ort::MemoryInfo memory_info =

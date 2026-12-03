@@ -58,6 +58,59 @@ of the Python `onnxruntime` package on the same machine.
   runner's reading of rotated-NMS rows was fixed; dump tools print floats with
   round-trip precision.
 
+### New
+
+- `yolo::load_image` (`yolo/image_io.hpp`) reads JPEG, PNG, BMP and PPM files.
+  The minimal examples take a `jpg` / `png` directly; the PPM-only loader is
+  gone.
+- `yolo::draw` (`yolo/visualize.hpp`) draws any task's result onto an image:
+  boxes with label and score, segmentation masks, pose skeletons, rotated
+  boxes, or the top classes. It follows Ultralytics' `Results.plot()`: same
+  palettes, default sizes, label placement, mask blending and draw order, and
+  `yolo::DrawOptions` carries the same options (`conf`, `line_width`,
+  `font_size`, `font`, `kpt_radius`, `kpt_line`, `labels`, `boxes`, `masks`,
+  `probs`, `color_mode`, `txt_color`). With `font` set to a TrueType file text
+  is antialiased and may be non-ASCII; otherwise a built-in bitmap font is
+  used. `yolo::save_image` writes PNG or JPEG. One `visualize_image` example
+  replaces the two OpenCV ones.
+- A `yolo` command (`cli/yolo.cpp`): `yolo predict <model> <image>...
+  [--conf --iou --save --font --line-width --no-labels --no-conf]` and
+  `yolo info <model>`, for any supported task.
+- Release archives, built and checked by `tools/release/package.sh` and
+  published by a tag-triggered workflow: the `yolo` command with every library
+  it needs, and a prebuilt SDK (headers, `libyolo_cpp.a`, ONNX Runtime, CMake
+  and pkg-config files) for projects that do not build with mcpp.
+- `examples/consumer`: a separate project that depends on the library, built
+  by CI with mcpp and, against the SDK, with CMake.
+- OpenCV is no longer used anywhere: the `opencv` feature is gone and the only
+  dependency is ONNX Runtime. Image decoding, encoding and the font are
+  vendored single-header stb libraries.
+- Class names are read from the model file, as Ultralytics does, so results
+  carry labels without `ModelSpec::labels` and custom-trained models show their
+  own names. The examples no longer hard-code COCO labels.
+- The task is read from the model file too: `create_pipeline` binds a pose or
+  OBB model correctly without a task hint.
+- Errors say what to do next: a missing model reports the path that was tried,
+  calling the wrong task method names the right one, and an unrecognized model
+  names the export command.
+
+### Fixes
+
+- Classification scores were normalized twice for Ultralytics exports, which
+  already end in a softmax: the top class of the test image scored 0.0017
+  where Python gives 0.52. They now match Python. The parity check compared
+  the wrong five scores and did not catch it; it now compares the top five.
+
+- An `ImageView` whose buffer is smaller than its size and stride declare is
+  rejected instead of being read out of bounds.
+- Confidence and NMS IoU thresholds outside `[0, 1]` (or NaN) are reported as
+  an error by `run()`.
+- `max_detections = 0` returns no results; it used to return one.
+- Single-class detection models (`[1, 5, N]` output) are recognized; they were
+  read with proposals and channels swapped.
+- Integration tests skip only when a model file is missing. A model that fails
+  to load now fails the test.
+
 ### Build
 
 - The project is built with [mcpp](https://github.com/mcpp-community/mcpp)

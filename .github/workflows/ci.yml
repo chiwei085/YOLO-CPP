@@ -32,8 +32,15 @@ jobs:
           args: unit component adapter
           name: mcpp-test-store-baseline
 
-      - name: Build library, examples, and tools
+      - name: Build library, command, examples, and tools
         run: mcpp build
+
+      - name: Build a project that depends on the library
+        run: mcpp build
+        working-directory: examples/consumer
+
+      - name: Build and check the release archives
+        run: tools/release/package.sh
 
   full-gate:
     name: Full Gate

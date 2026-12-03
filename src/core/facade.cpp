@@ -20,16 +20,36 @@ namespace yolo
 namespace
 {
 
+// The Pipeline method that runs a task, for error messages.
+std::string_view method_for(TaskKind task) {
+    switch (task) {
+        case TaskKind::detect:
+            return "detect()";
+        case TaskKind::classify:
+            return "classify()";
+        case TaskKind::seg:
+            return "segment()";
+        case TaskKind::pose:
+            return "estimate_pose()";
+        case TaskKind::obb:
+            return "detect_obb()";
+    }
+
+    return "run()";
+}
+
 Error unsupported_task_error(TaskKind requested, TaskKind actual,
                              std::string_view component) {
-    return make_error(
-        ErrorCode::unsupported_task,
-        "The loaded pipeline is bound to a different task.",
-        ErrorContext{
-            .component = std::string{component},
-            .expected = std::to_string(static_cast<int>(requested)),
-            .actual = std::to_string(static_cast<int>(actual)),
-        });
+    return make_error(ErrorCode::unsupported_task,
+                      "This pipeline's model does not support " +
+                          std::string{method_for(requested)} + "; call " +
+                          std::string{method_for(actual)} +
+                          " or run() instead.",
+                      ErrorContext{
+                          .component = std::string{component},
+                          .expected = std::string{method_for(requested)},
+                          .actual = std::string{method_for(actual)},
+                      });
 }
 
 std::vector<TaskKind> probe_order(TaskKind hint) {
@@ -59,7 +79,13 @@ Result<adapters::ultralytics::AdapterBindingSpec> probe_ultralytics_binding(
                    "No supported adapter recognized this model.",
                    ErrorContext{.component = std::string{"pipeline_probe"}});
 
-    for (const TaskKind candidate : probe_order(spec.task)) {
+    // The task the export says it is comes first, then the caller's hint.
+    std::vector<TaskKind> candidates = probe_order(spec.task);
+    if (model.task.has_value()) {
+        candidates.insert(candidates.begin(), *model.task);
+    }
+
+    for (const TaskKind candidate : candidates) {
         Result<adapters::ultralytics::AdapterBindingSpec> result{};
         if (candidate == TaskKind::detect) {
             result = adapters::ultralytics::probe_detection(spec, model.inputs,
@@ -264,10 +290,18 @@ Result<std::unique_ptr<Pipeline>> create_pipeline(ModelSpec spec,
         return {.error = loaded.error};
     }
 
+    if (spec.labels.empty()) {
+        spec.labels = (*loaded.value)->description().labels;
+    }
+
     const auto probe_result =
         probe_ultralytics_binding(spec, (*loaded.value)->description());
     if (!probe_result.ok()) {
-        return {.error = probe_result.error};
+        Error error = probe_result.error;
+        error.message +=
+            " Expected an Ultralytics ONNX export: yolo export "
+            "model=<weights>.pt format=onnx";
+        return {.error = std::move(error)};
     }
 
     const auto& binding = *probe_result.value;
