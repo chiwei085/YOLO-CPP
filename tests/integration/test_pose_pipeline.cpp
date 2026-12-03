@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
 namespace
@@ -10,7 +10,7 @@ namespace
 
 std::unique_ptr<yolo::Pipeline> require_pose_pipeline() {
     auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
-        .path = YOLO_CPP_TEST_POSE_MODEL,
+        .path = yolo::test::pose_model_path,
         .task = yolo::TaskKind::pose,
     });
     if (!pipeline_result.ok()) {

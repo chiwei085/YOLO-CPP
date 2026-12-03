@@ -3,7 +3,7 @@
 #include <cmath>
 #include <vector>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
 namespace
@@ -11,7 +11,7 @@ namespace
 
 std::unique_ptr<yolo::Pipeline> require_obb_pipeline() {
     auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
-        .path = YOLO_CPP_TEST_OBB_MODEL,
+        .path = yolo::test::obb_model_path,
         .task = yolo::TaskKind::obb,
     });
     if (!pipeline_result.ok()) {

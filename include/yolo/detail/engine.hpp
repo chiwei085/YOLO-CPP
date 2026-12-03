@@ -13,6 +13,9 @@ namespace yolo::detail
 class RuntimeEngine
 {
 public:
+    // Wrap a session that is already loaded.
+    RuntimeEngine(ModelSpec spec, std::unique_ptr<OnnxSession> session);
+
     [[nodiscard]] static Result<std::unique_ptr<RuntimeEngine>> create(
         ModelSpec spec, SessionOptions session_options);
 
@@ -26,11 +29,7 @@ public:
         const RawInputTensor& input) const;
 
 private:
-    RuntimeEngine(ModelSpec spec, SessionOptions session_options,
-                  std::unique_ptr<OnnxSession> session);
-
     ModelSpec spec_;
-    SessionOptions session_options_;
     std::unique_ptr<OnnxSession> session_;
 };
 

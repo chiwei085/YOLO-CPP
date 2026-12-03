@@ -109,6 +109,9 @@ Test layers:
 - `tests/integration`: model-backed pipeline tests
 - `tests/parity`: manual parity checks against Ultralytics Python
 
+Each directory is one test program compiled as a single translation unit: a new
+`test_*.cpp` must be added to that directory's `all.cpp` (CI checks this).
+
 `unit` / `component` / `adapter` tests are model-free. Integration tests load
 the ONNX assets under `tests/assets/models/` and skip when one cannot be
 loaded.

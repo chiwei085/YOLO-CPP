@@ -2,98 +2,35 @@
 
 from __future__ import annotations
 
-import argparse
-import json
-import math
-import subprocess
 import tempfile
 from pathlib import Path
 
 try:
     from tests.parity._shared import (
         SEGMENTATION_DEBUG_STAGES,
-        debug_comparison_path,
-        debug_dump_path,
         debug_tolerances,
-        default_build_dir,
-        default_output_dir,
-        extract_json_payload,
+        encode_rle,
+        max_abs_diff,
         missing_asset_message,
-        ppm_input_path,
-        write_json,
+        parse_debug_args,
+        report_debug_results,
+        run_json_tool,
+        to_ppm,
+        xyxy_to_xywh,
     )
 except ModuleNotFoundError:
     from _shared import (
         SEGMENTATION_DEBUG_STAGES,
-        debug_comparison_path,
-        debug_dump_path,
         debug_tolerances,
-        default_build_dir,
-        default_output_dir,
-        extract_json_payload,
+        encode_rle,
+        max_abs_diff,
         missing_asset_message,
-        ppm_input_path,
-        write_json,
+        parse_debug_args,
+        report_debug_results,
+        run_json_tool,
+        to_ppm,
+        xyxy_to_xywh,
     )
-
-
-def parse_args() -> argparse.Namespace:
-    root = Path(__file__).resolve().parents[2]
-    parser = argparse.ArgumentParser(
-        description="Generate staged segmentation debug dumps for Python and C++"
-    )
-    parser.add_argument(
-        "--model",
-        default=str(
-            Path(__file__).resolve().parents[2]
-            / "tests"
-            / "assets"
-            / "models"
-            / "yolov8n-seg.onnx"
-        ),
-    )
-    parser.add_argument(
-        "--image",
-        default=str(root / "tests" / "assets" / "images" / "test1.jpg"),
-    )
-    parser.add_argument(
-        "--build-dir",
-        default=str(default_build_dir()),
-    )
-    parser.add_argument(
-        "--output-dir",
-        default=str(default_output_dir()),
-    )
-    return parser.parse_args()
-
-
-def encode_rle(mask_values: list[int]) -> list[int]:
-    if not mask_values:
-        return []
-
-    runs: list[int] = []
-    current = 0
-    count = 0
-    for value in mask_values:
-        if value == current:
-            count += 1
-            continue
-
-        runs.append(count)
-        current = value
-        count = 1
-
-    runs.append(count)
-    return runs
-
-
-def xyxy_to_xywh(values: list[float]) -> list[float]:
-    return [
-        float(values[0]),
-        float(values[1]),
-        float(values[2] - values[0]),
-        float(values[3] - values[1]),
-    ]
 
 
 def build_python_debug(model_path: Path, image_path: Path) -> dict[str, object]:
@@ -270,36 +207,6 @@ def build_python_debug(model_path: Path, image_path: Path) -> dict[str, object]:
     }
 
 
-def ppm_inputs(image_path: Path, scratch_dir: Path) -> Path:
-    from PIL import Image
-
-    ppm_path = ppm_input_path(image_path, scratch_dir)
-    Image.open(image_path).convert("RGB").save(ppm_path, format="PPM")
-    return ppm_path
-
-
-def build_cpp_debug(tool_path: Path, model_path: Path, image_path: Path) -> dict[str, object]:
-    with tempfile.TemporaryDirectory(prefix="yolo_cpp_seg_debug_") as scratch:
-        ppm_path = ppm_inputs(image_path, Path(scratch))
-        completed = subprocess.run(
-            [str(tool_path), str(model_path), str(ppm_path)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    return extract_json_payload(
-        completed.stdout, completed.stderr, "C++ segmentation debug tool"
-    )
-
-
-def max_abs_diff(lhs: list[float], rhs: list[float]) -> float:
-    if len(lhs) != len(rhs):
-        return math.inf
-    if not lhs:
-        return 0.0
-    return max(abs(left - right) for left, right in zip(lhs, rhs))
-
-
 def compare_debug(python_payload: dict[str, object], cpp_payload: dict[str, object]) -> dict[str, object]:
     tolerances = debug_tolerances("seg")
     comparisons: list[dict[str, object]] = []
@@ -401,7 +308,11 @@ def compare_debug(python_payload: dict[str, object], cpp_payload: dict[str, obje
 
 
 def main() -> int:
-    args = parse_args()
+    args = parse_debug_args(
+        "Generate staged segmentation debug dumps for Python and C++",
+        "yolov8n-seg.onnx",
+        "test1.jpg",
+    )
     model_path = Path(args.model)
     image_path = Path(args.image)
     output_dir = Path(args.output_dir)
@@ -415,18 +326,16 @@ def main() -> int:
         raise SystemExit(missing_asset_message("tool", tool_path))
 
     python_payload = build_python_debug(model_path, image_path)
-    cpp_payload = build_cpp_debug(tool_path, model_path, image_path)
+    with tempfile.TemporaryDirectory(prefix="yolo_cpp_seg_debug_") as scratch:
+        cpp_payload = run_json_tool(
+            [str(tool_path), str(model_path), str(to_ppm(image_path, Path(scratch)))],
+            "C++ segmentation debug tool",
+        )
     comparison_payload = compare_debug(python_payload, cpp_payload)
 
-    write_json(debug_dump_path("seg", "python", output_dir), python_payload)
-    write_json(debug_dump_path("seg", "cpp", output_dir), cpp_payload)
-    write_json(debug_comparison_path("seg", output_dir), comparison_payload)
-
-    first_fail = comparison_payload["first_fail"]
-    if first_fail is None:
-        print("segmentation debug comparison: all stages within tolerance")
-    else:
-        print(f"segmentation debug comparison: first_fail={first_fail}")
+    report_debug_results(
+        "seg", "segmentation", output_dir, python_payload, cpp_payload, comparison_payload
+    )
     return 0
 
 

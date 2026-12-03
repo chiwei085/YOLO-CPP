@@ -11,6 +11,7 @@
 #include "yolo/detail/image_preprocess.hpp"
 #include "yolo/detail/obb_runtime.hpp"
 #include "yolo/detail/task_factory.hpp"
+#include "yolo/detail/task_runtime.hpp"
 #include "yolo/detail/task_runtime_utils.hpp"
 
 namespace yolo
@@ -144,12 +145,10 @@ float rotated_iou(const OrientedBox& lhs, const OrientedBox& rhs) {
                                          : 0.0F;
 }
 
-Point2f unmap_point(const Point2f& point, const PreprocessRecord& record);
-
 OrientedBox restore_box_to_source_space(const OrientedBox& box,
                                         const PreprocessRecord& record) {
     OrientedBox restored = box;
-    restored.center = unmap_point(box.center, record);
+    restored.center = detail::unmap_point(box.center, record);
 
     const float scale_x = record.resize_scale.x;
     const float scale_y = record.resize_scale.y;
@@ -188,154 +187,42 @@ OrientedBox restore_box_to_source_space(const OrientedBox& box,
     return canonicalize_oriented_box(restored);
 }
 
-Point2f unmap_point(const Point2f& point, const PreprocessRecord& record) {
-    Point2f unmapped = point;
-    if (record.resize_mode == ResizeMode::letterbox) {
-        unmapped.x = (unmapped.x - record.padding.left) / record.resize_scale.x;
-        unmapped.y = (unmapped.y - record.padding.top) / record.resize_scale.y;
-    }
-    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        unmapped.x = (unmapped.x + record.crop->x) / record.resize_scale.x;
-        unmapped.y = (unmapped.y + record.crop->y) / record.resize_scale.y;
-    }
-    else {
-        unmapped.x /= record.resize_scale.x;
-        unmapped.y /= record.resize_scale.y;
-    }
-
-    unmapped.x = std::clamp(unmapped.x, 0.0F,
-                            static_cast<float>(record.source_size.width));
-    unmapped.y = std::clamp(unmapped.y, 0.0F,
-                            static_cast<float>(record.source_size.height));
-    return unmapped;
-}
-
-std::optional<std::string> label_for(const ModelSpec& spec, ClassId class_id) {
-    const std::size_t index = static_cast<std::size_t>(class_id);
-    if (index < spec.labels.size()) {
-        return spec.labels[index];
-    }
-
-    return std::nullopt;
-}
-
-InferenceMetadata make_metadata(const detail::RuntimeEngine& engine,
-                                const detail::PreprocessedImage& preprocessed,
-                                const SessionOptions& session) {
-    return detail::make_task_metadata(TaskKind::obb, engine, preprocessed,
-                                      session);
-}
-
-class RuntimeObbDetector final : public OrientedDetector
+struct ObbTraits
 {
-public:
-    RuntimeObbDetector(AdapterBindingSpec binding, SessionOptions session,
-                       ObbOptions options,
-                       std::shared_ptr<detail::RuntimeEngine> engine)
-        : binding_(std::move(binding)),
-          spec_(binding_.model),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          engine_(std::move(engine)) {
-        if (!engine_) {
-            init_error_ =
-                make_error(ErrorCode::invalid_state,
-                           "OBB runtime requires a valid shared engine.",
-                           ErrorContext{.component = std::string{"obb"}});
-            return;
-        }
+    using Interface = OrientedDetector;
+    using Output = ObbResult;
+    using Options = ObbOptions;
+    using DecodeSpec = detail::ObbDecodeSpec;
 
-        auto decode_spec_result =
-            detail::obb_decode_spec_from_binding(binding_);
-        if (!decode_spec_result.ok()) {
-            init_error_ = std::move(decode_spec_result.error);
-            return;
-        }
+    static constexpr TaskKind task = TaskKind::obb;
+    static constexpr std::string_view component = "obb";
+    static constexpr std::string_view display_name = "OBB";
 
-        decode_spec_ = *decode_spec_result.value;
+    static Result<DecodeSpec> decode_spec(const AdapterBindingSpec& binding) {
+        return detail::obb_decode_spec_from_binding(binding);
     }
 
-    RuntimeObbDetector(ModelSpec spec, SessionOptions session,
-                       ObbOptions options, Error init_error)
-        : spec_(std::move(spec)),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          init_error_(std::move(init_error)) {}
-
-    const ModelSpec& model() const noexcept override { return spec_; }
-
-    ObbResult run(const ImageView& image) const override {
-        if (!init_error_.ok()) {
-            return ObbResult{
-                .boxes = {},
-                .metadata = InferenceMetadata{.task = TaskKind::obb},
-                .error = init_error_,
-            };
-        }
-
-        auto input_info_result = detail::select_primary_input(*engine_, "obb");
-        if (!input_info_result.ok()) {
-            return ObbResult{
-                .boxes = {},
-                .metadata = InferenceMetadata{.task = TaskKind::obb},
-                .error = input_info_result.error,
-            };
-        }
-
-        auto preprocess_result = detail::preprocess_image(
-            image, binding_.preprocess, input_info_result.value->name);
-        if (!preprocess_result.ok()) {
-            return ObbResult{
-                .boxes = {},
-                .metadata = InferenceMetadata{.task = TaskKind::obb},
-                .error = preprocess_result.error,
-            };
-        }
-
-        detail::RawInputTensor input{
-            .info = preprocess_result.value->tensor.info,
-            .bytes = preprocess_result.value->tensor.bytes(),
-        };
-        auto outputs_result = engine_->run(input);
-        if (!outputs_result.ok()) {
-            return ObbResult{
-                .boxes = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_),
-                .error = outputs_result.error,
-            };
-        }
-
-        auto decoded_result =
-            detail::decode_obb_candidates(*outputs_result.value, decode_spec_);
-        if (!decoded_result.ok()) {
-            return ObbResult{
-                .boxes = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_),
-                .error = decoded_result.error,
-            };
-        }
-
-        return ObbResult{
-            .boxes = detail::postprocess_obb(std::move(*decoded_result.value),
-                                             preprocess_result.value->record,
-                                             options_, spec_),
-            .metadata =
-                make_metadata(*engine_, *preprocess_result.value, session_),
-            .error = {},
-        };
+    static Result<AdapterBindingSpec> probe(
+        const ModelSpec& spec, const detail::SessionDescription& model) {
+        return adapters::ultralytics::probe_obb(spec, model.inputs,
+                                                model.outputs);
     }
 
-private:
-    AdapterBindingSpec binding_{};
-    ModelSpec spec_{};
-    SessionOptions session_{};
-    ObbOptions options_{};
-    std::shared_ptr<detail::RuntimeEngine> engine_{};
-    detail::ObbDecodeSpec decode_spec_{};
-    Error init_error_{};
+    static Output finish(const detail::RawOutputTensors& outputs,
+                         const DecodeSpec& decode_spec,
+                         const PreprocessRecord& record, const Options& options,
+                         const ModelSpec& model) {
+        auto decoded = detail::decode_obb_candidates(outputs, decode_spec);
+        if (!decoded.ok()) {
+            return {.error = std::move(decoded.error)};
+        }
+
+        return {.boxes = detail::postprocess_obb(std::move(*decoded.value),
+                                                 record, options, model)};
+    }
 };
+
+using RuntimeObbDetector = detail::TaskRuntime<ObbTraits>;
 
 }  // namespace
 
@@ -359,18 +246,7 @@ Result<ObbDecodeSpec> obb_decode_spec_from_binding(
     }
 
     const ObbBindingSpec& obb = *binding.obb;
-    DetectionLayout layout = DetectionLayout::xywh_class_scores_last;
-    switch (obb.layout) {
-        case DetectionHeadLayout::xywh_class_scores_last:
-            layout = DetectionLayout::xywh_class_scores_last;
-            break;
-        case DetectionHeadLayout::xywh_class_scores_first:
-            layout = DetectionLayout::xywh_class_scores_first;
-            break;
-        case DetectionHeadLayout::xyxy_score_class:
-            layout = DetectionLayout::xyxy_score_class;
-            break;
-    }
+    const DetectionLayout layout = obb.layout;
 
     std::size_t output_index = binding.outputs.front().index;
     for (const auto& output : binding.outputs) {
@@ -410,13 +286,13 @@ Result<std::vector<ObbCandidate>> decode_obb_candidates(
     }
 
     const auto float_values_result =
-        copy_float_tensor_data(outputs[spec.output_index], "obb_decoder");
+        float_tensor_view(outputs[spec.output_index], "obb_decoder");
     if (!float_values_result.ok()) {
         return {.error = float_values_result.error};
     }
 
     const std::size_t stride = spec.box_coordinate_count + spec.class_count + 1;
-    const std::vector<float>& values = *float_values_result.value;
+    const std::span<const float> values = *float_values_result.value;
     std::vector<ObbCandidate> candidates{};
     candidates.reserve(spec.proposal_count);
 
@@ -478,18 +354,12 @@ Result<std::vector<ObbCandidate>> decode_obb_candidates(
                         })};
         }
 
+        const BestClasses best = best_classes_by_channel(
+            values.data() + proposal_stride * spec.class_channel_offset,
+            proposal_stride, spec.class_count);
         for (std::size_t i = 0; i < spec.proposal_count; ++i) {
-            float best_score = 0.0F;
-            ClassId class_id = 0;
-            for (std::size_t c = 0; c < spec.class_count; ++c) {
-                const float score =
-                    values[proposal_stride * (spec.class_channel_offset + c) +
-                           i];
-                if (score > best_score) {
-                    best_score = score;
-                    class_id = static_cast<ClassId>(c);
-                }
-            }
+            const float best_score = best.scores[i];
+            const ClassId class_id = best.ids[i];
 
             const float angle =
                 spec.angle_is_radians
@@ -584,8 +454,7 @@ std::vector<OrientedDetection> postprocess_obb(
 std::unique_ptr<OrientedDetector> create_obb_detector_with_engine(
     AdapterBindingSpec binding, SessionOptions session, ObbOptions options,
     std::shared_ptr<RuntimeEngine> engine) {
-    binding.model.task = TaskKind::obb;
-    return std::make_unique<RuntimeObbDetector>(
+    return RuntimeObbDetector::create_with_engine(
         std::move(binding), std::move(session), std::move(options),
         std::move(engine));
 }
@@ -595,27 +464,8 @@ std::unique_ptr<OrientedDetector> create_obb_detector_with_engine(
 std::unique_ptr<OrientedDetector> create_obb_detector(ModelSpec spec,
                                                       SessionOptions session,
                                                       ObbOptions options) {
-    spec.task = TaskKind::obb;
-    auto binding_result = adapters::ultralytics::probe_obb_model(spec, session);
-    if (!binding_result.ok()) {
-        return std::make_unique<RuntimeObbDetector>(
-            std::move(spec), std::move(session), std::move(options),
-            std::move(binding_result.error));
-    }
-
-    auto engine_result =
-        detail::RuntimeEngine::create(binding_result.value->model, session);
-    if (!engine_result.ok()) {
-        return std::make_unique<RuntimeObbDetector>(
-            binding_result.value->model, std::move(session), std::move(options),
-            std::move(engine_result.error));
-    }
-
-    return std::make_unique<RuntimeObbDetector>(
-        std::move(*binding_result.value), std::move(session),
-        std::move(options),
-        std::shared_ptr<detail::RuntimeEngine>(
-            std::move(*engine_result.value)));
+    return RuntimeObbDetector::create(std::move(spec), std::move(session),
+                                      std::move(options));
 }
 
 }  // namespace yolo

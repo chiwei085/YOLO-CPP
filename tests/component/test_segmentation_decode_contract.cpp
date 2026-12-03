@@ -1,13 +1,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/detail/segmentation_runtime.hpp"
 
 namespace
 {
 
-yolo::adapters::ultralytics::AdapterBindingSpec make_binding() {
+yolo::adapters::ultralytics::AdapterBindingSpec make_seg_binding() {
     yolo::adapters::ultralytics::AdapterBindingSpec binding{};
     binding.model = yolo::ModelSpec{
         .path = "unused.onnx",
@@ -48,7 +48,7 @@ yolo::adapters::ultralytics::AdapterBindingSpec make_binding() {
 TEST_CASE("segmentation decode contract uses bound outputs and mask metadata",
           "[component][segmentation]") {
     const auto spec_result =
-        yolo::detail::segmentation_decode_spec_from_binding(make_binding());
+        yolo::detail::segmentation_decode_spec_from_binding(make_seg_binding());
     REQUIRE(spec_result.ok());
     CHECK(spec_result.value->output_index == 1);
     CHECK(spec_result.value->proto_output_index == 0);
@@ -84,7 +84,7 @@ TEST_CASE("segmentation decode contract uses bound outputs and mask metadata",
 
 TEST_CASE("segmentation decode contract rejects missing binding fields",
           "[component][segmentation]") {
-    auto missing_proto_binding = make_binding();
+    auto missing_proto_binding = make_seg_binding();
     missing_proto_binding.outputs.pop_back();
 
     const auto spec_result =
@@ -97,7 +97,7 @@ TEST_CASE("segmentation decode contract rejects missing binding fields",
 TEST_CASE("segmentation decode contract rejects dtype rank and size mismatches",
           "[component][segmentation]") {
     const auto spec_result =
-        yolo::detail::segmentation_decode_spec_from_binding(make_binding());
+        yolo::detail::segmentation_decode_spec_from_binding(make_seg_binding());
     REQUIRE(spec_result.ok());
 
     SECTION("prediction dtype mismatch") {

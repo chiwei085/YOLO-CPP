@@ -1,6 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/adapters/ultralytics.hpp"
 #include "yolo/detail/classification_runtime.hpp"
 

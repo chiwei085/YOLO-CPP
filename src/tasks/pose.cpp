@@ -10,6 +10,7 @@
 #include "yolo/detail/image_preprocess.hpp"
 #include "yolo/detail/pose_runtime.hpp"
 #include "yolo/detail/task_factory.hpp"
+#include "yolo/detail/task_runtime.hpp"
 #include "yolo/detail/task_runtime_utils.hpp"
 
 namespace yolo
@@ -23,209 +24,43 @@ using adapters::ultralytics::OutputRole;
 using adapters::ultralytics::PoseBindingSpec;
 using adapters::ultralytics::PoseKeypointSemantic;
 
-RectF xywh_to_rect(float cx, float cy, float w, float h) {
-    return RectF{
-        .x = cx - w * 0.5F,
-        .y = cy - h * 0.5F,
-        .width = w,
-        .height = h,
-    };
-}
-
-float intersection_over_union(const RectF& a, const RectF& b) {
-    const float x1 = std::max(a.x, b.x);
-    const float y1 = std::max(a.y, b.y);
-    const float x2 = std::min(a.x + a.width, b.x + b.width);
-    const float y2 = std::min(a.y + a.height, b.y + b.height);
-    const float w = std::max(0.0F, x2 - x1);
-    const float h = std::max(0.0F, y2 - y1);
-    const float inter = w * h;
-    const float denom = a.area() + b.area() - inter;
-    return denom > 0.0F ? inter / denom : 0.0F;
-}
-
-RectF unmap_rect(const RectF& rect, const PreprocessRecord& record) {
-    RectF unmapped = rect;
-    if (record.resize_mode == ResizeMode::letterbox) {
-        unmapped.x = (unmapped.x - record.padding.left) / record.resize_scale.x;
-        unmapped.y = (unmapped.y - record.padding.top) / record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        unmapped.x = (unmapped.x + record.crop->x) / record.resize_scale.x;
-        unmapped.y = (unmapped.y + record.crop->y) / record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-    else {
-        unmapped.x /= record.resize_scale.x;
-        unmapped.y /= record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-
-    unmapped.x = std::clamp(unmapped.x, 0.0F,
-                            static_cast<float>(record.source_size.width));
-    unmapped.y = std::clamp(unmapped.y, 0.0F,
-                            static_cast<float>(record.source_size.height));
-    unmapped.width =
-        std::clamp(unmapped.width, 0.0F,
-                   static_cast<float>(record.source_size.width) - unmapped.x);
-    unmapped.height =
-        std::clamp(unmapped.height, 0.0F,
-                   static_cast<float>(record.source_size.height) - unmapped.y);
-    return unmapped;
-}
-
-Point2f unmap_point(const Point2f& point, const PreprocessRecord& record) {
-    Point2f unmapped = point;
-    if (record.resize_mode == ResizeMode::letterbox) {
-        unmapped.x = (unmapped.x - record.padding.left) / record.resize_scale.x;
-        unmapped.y = (unmapped.y - record.padding.top) / record.resize_scale.y;
-    }
-    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        unmapped.x = (unmapped.x + record.crop->x) / record.resize_scale.x;
-        unmapped.y = (unmapped.y + record.crop->y) / record.resize_scale.y;
-    }
-    else {
-        unmapped.x /= record.resize_scale.x;
-        unmapped.y /= record.resize_scale.y;
-    }
-
-    unmapped.x = std::clamp(unmapped.x, 0.0F,
-                            static_cast<float>(record.source_size.width));
-    unmapped.y = std::clamp(unmapped.y, 0.0F,
-                            static_cast<float>(record.source_size.height));
-    return unmapped;
-}
-
-std::optional<std::string> label_for(const ModelSpec& spec, ClassId class_id) {
-    const std::size_t index = static_cast<std::size_t>(class_id);
-    if (index < spec.labels.size()) {
-        return spec.labels[index];
-    }
-
-    return std::nullopt;
-}
-
-InferenceMetadata make_metadata(const detail::RuntimeEngine& engine,
-                                const detail::PreprocessedImage& preprocessed,
-                                const SessionOptions& session) {
-    return detail::make_task_metadata(TaskKind::pose, engine, preprocessed,
-                                      session);
-}
-
-class RuntimePoseEstimator final : public PoseEstimator
+struct PoseTraits
 {
-public:
-    RuntimePoseEstimator(AdapterBindingSpec binding, SessionOptions session,
-                         PoseOptions options,
-                         std::shared_ptr<detail::RuntimeEngine> engine)
-        : binding_(std::move(binding)),
-          spec_(binding_.model),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          engine_(std::move(engine)) {
-        if (!engine_) {
-            init_error_ =
-                make_error(ErrorCode::invalid_state,
-                           "Pose runtime requires a valid shared engine.",
-                           ErrorContext{.component = std::string{"pose"}});
-            return;
-        }
+    using Interface = PoseEstimator;
+    using Output = PoseResult;
+    using Options = PoseOptions;
+    using DecodeSpec = detail::PoseDecodeSpec;
 
-        auto decode_spec_result =
-            detail::pose_decode_spec_from_binding(binding_);
-        if (!decode_spec_result.ok()) {
-            init_error_ = std::move(decode_spec_result.error);
-            return;
-        }
+    static constexpr TaskKind task = TaskKind::pose;
+    static constexpr std::string_view component = "pose";
+    static constexpr std::string_view display_name = "Pose";
 
-        decode_spec_ = *decode_spec_result.value;
+    static Result<DecodeSpec> decode_spec(const AdapterBindingSpec& binding) {
+        return detail::pose_decode_spec_from_binding(binding);
     }
 
-    RuntimePoseEstimator(ModelSpec spec, SessionOptions session,
-                         PoseOptions options, Error init_error)
-        : spec_(std::move(spec)),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          init_error_(std::move(init_error)) {}
-
-    const ModelSpec& model() const noexcept override { return spec_; }
-
-    PoseResult run(const ImageView& image) const override {
-        if (!init_error_.ok()) {
-            return PoseResult{
-                .poses = {},
-                .metadata = InferenceMetadata{.task = TaskKind::pose},
-                .error = init_error_,
-            };
-        }
-
-        auto input_info_result = detail::select_primary_input(*engine_, "pose");
-        if (!input_info_result.ok()) {
-            return PoseResult{
-                .poses = {},
-                .metadata = InferenceMetadata{.task = TaskKind::pose},
-                .error = input_info_result.error,
-            };
-        }
-
-        auto preprocess_result = detail::preprocess_image(
-            image, binding_.preprocess, input_info_result.value->name);
-        if (!preprocess_result.ok()) {
-            return PoseResult{
-                .poses = {},
-                .metadata = InferenceMetadata{.task = TaskKind::pose},
-                .error = preprocess_result.error,
-            };
-        }
-
-        detail::RawInputTensor input{
-            .info = preprocess_result.value->tensor.info,
-            .bytes = preprocess_result.value->tensor.bytes(),
-        };
-        auto outputs_result = engine_->run(input);
-        if (!outputs_result.ok()) {
-            return PoseResult{
-                .poses = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_),
-                .error = outputs_result.error,
-            };
-        }
-
-        auto decoded_result =
-            detail::decode_poses(*outputs_result.value, decode_spec_);
-        if (!decoded_result.ok()) {
-            return PoseResult{
-                .poses = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_),
-                .error = decoded_result.error,
-            };
-        }
-
-        return PoseResult{
-            .poses = detail::postprocess_poses(std::move(*decoded_result.value),
-                                               preprocess_result.value->record,
-                                               options_, spec_),
-            .metadata =
-                make_metadata(*engine_, *preprocess_result.value, session_),
-            .error = {},
-        };
+    static Result<AdapterBindingSpec> probe(
+        const ModelSpec& spec, const detail::SessionDescription& model) {
+        return adapters::ultralytics::probe_pose(spec, model.inputs,
+                                                 model.outputs);
     }
 
-private:
-    AdapterBindingSpec binding_{};
-    ModelSpec spec_{};
-    SessionOptions session_{};
-    PoseOptions options_{};
-    std::shared_ptr<detail::RuntimeEngine> engine_{};
-    detail::PoseDecodeSpec decode_spec_{};
-    Error init_error_{};
+    static Output finish(const detail::RawOutputTensors& outputs,
+                         const DecodeSpec& decode_spec,
+                         const PreprocessRecord& record, const Options& options,
+                         const ModelSpec& model) {
+        auto decoded = detail::decode_poses(outputs, decode_spec,
+                                            options.confidence_threshold);
+        if (!decoded.ok()) {
+            return {.error = std::move(decoded.error)};
+        }
+
+        return {.poses = detail::postprocess_poses(std::move(*decoded.value),
+                                                   record, options, model)};
+    }
 };
+
+using RuntimePoseEstimator = detail::TaskRuntime<PoseTraits>;
 
 }  // namespace
 
@@ -249,18 +84,7 @@ Result<PoseDecodeSpec> pose_decode_spec_from_binding(
     }
 
     const PoseBindingSpec& pose = *binding.pose;
-    DetectionLayout layout = DetectionLayout::xywh_class_scores_last;
-    switch (pose.layout) {
-        case DetectionHeadLayout::xywh_class_scores_last:
-            layout = DetectionLayout::xywh_class_scores_last;
-            break;
-        case DetectionHeadLayout::xywh_class_scores_first:
-            layout = DetectionLayout::xywh_class_scores_first;
-            break;
-        case DetectionHeadLayout::xyxy_score_class:
-            layout = DetectionLayout::xyxy_score_class;
-            break;
-    }
+    const DetectionLayout layout = pose.layout;
 
     std::size_t output_index = binding.outputs.front().index;
     for (const auto& output : binding.outputs) {
@@ -284,7 +108,8 @@ Result<PoseDecodeSpec> pose_decode_spec_from_binding(
 }
 
 Result<std::vector<PoseCandidate>> decode_poses(const RawOutputTensors& outputs,
-                                                const PoseDecodeSpec& spec) {
+                                                const PoseDecodeSpec& spec,
+                                                float min_score) {
     if (spec.output_index >= outputs.size()) {
         return {.error = make_error(
                     ErrorCode::shape_mismatch,
@@ -299,7 +124,7 @@ Result<std::vector<PoseCandidate>> decode_poses(const RawOutputTensors& outputs,
     }
 
     const auto float_values_result =
-        copy_float_tensor_data(outputs[spec.output_index], "pose_decoder");
+        float_tensor_view(outputs[spec.output_index], "pose_decoder");
     if (!float_values_result.ok()) {
         return {.error = float_values_result.error};
     }
@@ -307,7 +132,7 @@ Result<std::vector<PoseCandidate>> decode_poses(const RawOutputTensors& outputs,
     const std::size_t keypoint_values =
         spec.keypoint_count * spec.keypoint_dimension;
     const std::size_t stride = 4 + spec.class_count + keypoint_values;
-    const std::vector<float>& values = *float_values_result.value;
+    const std::span<const float> values = *float_values_result.value;
     std::vector<PoseCandidate> candidates{};
     candidates.reserve(spec.proposal_count);
 
@@ -337,6 +162,9 @@ Result<std::vector<PoseCandidate>> decode_poses(const RawOutputTensors& outputs,
                                          ? 0U
                                          : static_cast<ClassId>(std::distance(
                                                class_begin, class_it));
+            if (best_score < min_score) {
+                continue;
+            }
 
             std::vector<PoseKeypoint> keypoints{};
             keypoints.reserve(spec.keypoint_count);
@@ -380,15 +208,14 @@ Result<std::vector<PoseCandidate>> decode_poses(const RawOutputTensors& outputs,
                     })};
         }
 
+        const BestClasses best =
+            best_classes_by_channel(values.data() + proposal_stride * 4,
+                                    proposal_stride, spec.class_count);
         for (std::size_t i = 0; i < spec.proposal_count; ++i) {
-            float best_score = 0.0F;
-            ClassId class_id = 0;
-            for (std::size_t c = 0; c < spec.class_count; ++c) {
-                const float score = values[proposal_stride * (4 + c) + i];
-                if (score > best_score) {
-                    best_score = score;
-                    class_id = static_cast<ClassId>(c);
-                }
+            const float best_score = best.scores[i];
+            const ClassId class_id = best.ids[i];
+            if (best_score < min_score) {
+                continue;
             }
 
             std::vector<PoseKeypoint> keypoints{};
@@ -500,8 +327,7 @@ std::vector<PoseDetection> postprocess_poses(
 std::unique_ptr<PoseEstimator> create_pose_estimator_with_engine(
     AdapterBindingSpec binding, SessionOptions session, PoseOptions options,
     std::shared_ptr<RuntimeEngine> engine) {
-    binding.model.task = TaskKind::pose;
-    return std::make_unique<RuntimePoseEstimator>(
+    return RuntimePoseEstimator::create_with_engine(
         std::move(binding), std::move(session), std::move(options),
         std::move(engine));
 }
@@ -511,28 +337,8 @@ std::unique_ptr<PoseEstimator> create_pose_estimator_with_engine(
 std::unique_ptr<PoseEstimator> create_pose_estimator(ModelSpec spec,
                                                      SessionOptions session,
                                                      PoseOptions options) {
-    spec.task = TaskKind::pose;
-    auto binding_result =
-        adapters::ultralytics::probe_pose_model(spec, session);
-    if (!binding_result.ok()) {
-        return std::make_unique<RuntimePoseEstimator>(
-            std::move(spec), std::move(session), std::move(options),
-            std::move(binding_result.error));
-    }
-
-    auto engine_result =
-        detail::RuntimeEngine::create(binding_result.value->model, session);
-    if (!engine_result.ok()) {
-        return std::make_unique<RuntimePoseEstimator>(
-            binding_result.value->model, std::move(session), std::move(options),
-            std::move(engine_result.error));
-    }
-
-    return std::make_unique<RuntimePoseEstimator>(
-        std::move(*binding_result.value), std::move(session),
-        std::move(options),
-        std::shared_ptr<detail::RuntimeEngine>(
-            std::move(*engine_result.value)));
+    return RuntimePoseEstimator::create(std::move(spec), std::move(session),
+                                        std::move(options));
 }
 
 }  // namespace yolo

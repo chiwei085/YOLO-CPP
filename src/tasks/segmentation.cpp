@@ -11,6 +11,7 @@
 #include "yolo/detail/image_preprocess.hpp"
 #include "yolo/detail/segmentation_runtime.hpp"
 #include "yolo/detail/task_factory.hpp"
+#include "yolo/detail/task_runtime.hpp"
 #include "yolo/detail/task_runtime_utils.hpp"
 
 namespace yolo
@@ -22,96 +23,40 @@ using adapters::ultralytics::AdapterBindingSpec;
 using adapters::ultralytics::DetectionHeadLayout;
 using adapters::ultralytics::OutputRole;
 
-RectF xywh_to_rect(float cx, float cy, float w, float h) {
-    return RectF{
-        .x = cx - w * 0.5F,
-        .y = cy - h * 0.5F,
-        .width = w,
-        .height = h,
-    };
-}
-
-float intersection_over_union(const RectF& a, const RectF& b) {
-    const float x1 = std::max(a.x, b.x);
-    const float y1 = std::max(a.y, b.y);
-    const float x2 = std::min(a.x + a.width, b.x + b.width);
-    const float y2 = std::min(a.y + a.height, b.y + b.height);
-    const float w = std::max(0.0F, x2 - x1);
-    const float h = std::max(0.0F, y2 - y1);
-    const float inter = w * h;
-    const float denom = a.area() + b.area() - inter;
-    return denom > 0.0F ? inter / denom : 0.0F;
-}
-
-RectF unmap_rect(const RectF& rect, const PreprocessRecord& record) {
-    RectF unmapped = rect;
-    if (record.resize_mode == ResizeMode::letterbox) {
-        unmapped.x = (unmapped.x - record.padding.left) / record.resize_scale.x;
-        unmapped.y = (unmapped.y - record.padding.top) / record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        unmapped.x = (unmapped.x + record.crop->x) / record.resize_scale.x;
-        unmapped.y = (unmapped.y + record.crop->y) / record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-    else {
-        unmapped.x /= record.resize_scale.x;
-        unmapped.y /= record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-
-    unmapped.x = std::clamp(unmapped.x, 0.0F,
-                            static_cast<float>(record.source_size.width));
-    unmapped.y = std::clamp(unmapped.y, 0.0F,
-                            static_cast<float>(record.source_size.height));
-    unmapped.width =
-        std::clamp(unmapped.width, 0.0F,
-                   static_cast<float>(record.source_size.width) - unmapped.x);
-    unmapped.height =
-        std::clamp(unmapped.height, 0.0F,
-                   static_cast<float>(record.source_size.height) - unmapped.y);
-    return unmapped;
-}
-
-std::optional<std::string> label_for(const ModelSpec& spec, ClassId class_id) {
-    const std::size_t index = static_cast<std::size_t>(class_id);
-    if (index < spec.labels.size()) {
-        return spec.labels[index];
-    }
-
-    return std::nullopt;
-}
-
 float sigmoid(float value) { return 1.0F / (1.0F + std::exp(-value)); }
 
-Point2f map_source_to_model(float source_x, float source_y,
-                            const PreprocessRecord& record) {
-    if (record.resize_mode == ResizeMode::letterbox) {
-        return Point2f{
-            .x = (source_x + 0.5F) * record.resize_scale.x - 0.5F +
-                 static_cast<float>(record.padding.left),
-            .y = (source_y + 0.5F) * record.resize_scale.y - 0.5F +
-                 static_cast<float>(record.padding.top),
-        };
+// One axis of a mask pixel's position in the proto tensor.
+struct ProtoTap
+{
+    int first{0};
+    int second{0};
+    float fraction{0.0F};
+    bool inside{false};  // within the candidate's box
+};
+
+// The proto taps of source pixels [begin, end) along one axis. `offset` is
+// what preprocessing added on this axis: the letterbox pad, or minus the crop.
+std::vector<ProtoTap> proto_taps(int begin, int end, float scale, float offset,
+                                 float box_min, float box_extent,
+                                 int proto_extent, int target_extent) {
+    std::vector<ProtoTap> taps(
+        static_cast<std::size_t>(std::max(0, end - begin)));
+    for (int source = begin; source < end; ++source) {
+        const float model =
+            (static_cast<float>(source) + 0.5F) * scale - 0.5F + offset;
+        ProtoTap& tap = taps[static_cast<std::size_t>(source - begin)];
+        tap.inside = model >= box_min && model < box_min + box_extent;
+        const float position =
+            std::clamp(((model + 0.5F) * static_cast<float>(proto_extent) /
+                        static_cast<float>(target_extent)) -
+                           0.5F,
+                       0.0F, static_cast<float>(proto_extent - 1));
+        tap.first = static_cast<int>(std::floor(position));
+        tap.second = std::min(tap.first + 1, proto_extent - 1);
+        tap.fraction = position - static_cast<float>(tap.first);
     }
 
-    if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        return Point2f{
-            .x = (source_x + 0.5F) * record.resize_scale.x - 0.5F -
-                 static_cast<float>(record.crop->x),
-            .y = (source_y + 0.5F) * record.resize_scale.y - 0.5F -
-                 static_cast<float>(record.crop->y),
-        };
-    }
-
-    return Point2f{
-        .x = (source_x + 0.5F) * record.resize_scale.x - 0.5F,
-        .y = (source_y + 0.5F) * record.resize_scale.y - 0.5F,
-    };
+    return taps;
 }
 
 std::size_t proto_index(const detail::ProtoMaskTensor& proto,
@@ -122,182 +67,52 @@ std::size_t proto_index(const detail::ProtoMaskTensor& proto,
            static_cast<std::size_t>(x);
 }
 
-float bilinear_sample_plane(const std::vector<float>& plane, const Size2i& size,
-                            float x, float y) {
-    if (plane.empty() || size.empty()) {
-        return 0.0F;
-    }
-
-    const float clamped_x =
-        std::clamp(x, 0.0F, static_cast<float>(size.width - 1));
-    const float clamped_y =
-        std::clamp(y, 0.0F, static_cast<float>(size.height - 1));
-    const int x0 = static_cast<int>(std::floor(clamped_x));
-    const int y0 = static_cast<int>(std::floor(clamped_y));
-    const int x1 = std::min(x0 + 1, size.width - 1);
-    const int y1 = std::min(y0 + 1, size.height - 1);
-    const float dx = clamped_x - static_cast<float>(x0);
-    const float dy = clamped_y - static_cast<float>(y0);
-
-    const auto value_at = [&](int px, int py) {
-        return plane[static_cast<std::size_t>(py) *
-                         static_cast<std::size_t>(size.width) +
-                     static_cast<std::size_t>(px)];
-    };
-
-    const float top =
-        value_at(x0, y0) * (1.0F - dx) + value_at(x1, y0) * dx;
-    const float bottom =
-        value_at(x0, y1) * (1.0F - dx) + value_at(x1, y1) * dx;
-    return top * (1.0F - dy) + bottom * dy;
-}
-
-InferenceMetadata make_metadata(const detail::RuntimeEngine& engine,
-                                const detail::PreprocessedImage& preprocessed,
-                                const SessionOptions& session) {
-    return detail::make_task_metadata(TaskKind::seg, engine, preprocessed,
-                                      session);
-}
-
-class RuntimeSegmenter final : public Segmenter
+struct SegmentationTraits
 {
-public:
-    RuntimeSegmenter(AdapterBindingSpec binding, SessionOptions session,
-                     SegmentationOptions options,
-                     std::shared_ptr<detail::RuntimeEngine> engine)
-        : binding_(std::move(binding)),
-          spec_(binding_.model),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          engine_(std::move(engine)) {
-        if (!engine_) {
-            init_error_ = make_error(
-                ErrorCode::invalid_state,
-                "Segmentation runtime requires a valid shared engine.",
-                ErrorContext{.component = std::string{"segmentation"}});
-            return;
-        }
+    using Interface = Segmenter;
+    using Output = SegmentationResult;
+    using Options = SegmentationOptions;
+    using DecodeSpec = detail::SegmentationDecodeSpec;
 
-        auto decode_spec_result =
-            detail::segmentation_decode_spec_from_binding(binding_);
-        if (!decode_spec_result.ok()) {
-            init_error_ = std::move(decode_spec_result.error);
-            return;
-        }
+    static constexpr TaskKind task = TaskKind::seg;
+    static constexpr std::string_view component = "segmentation";
+    static constexpr std::string_view display_name = "Segmentation";
 
-        decode_spec_ = *decode_spec_result.value;
+    static Result<DecodeSpec> decode_spec(const AdapterBindingSpec& binding) {
+        return detail::segmentation_decode_spec_from_binding(binding);
     }
 
-    RuntimeSegmenter(ModelSpec spec, SessionOptions session,
-                     SegmentationOptions options, Error init_error)
-        : spec_(std::move(spec)),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          init_error_(std::move(init_error)) {}
-
-    const ModelSpec& model() const noexcept override { return spec_; }
-
-    SegmentationResult run(const ImageView& image) const override {
-        if (!init_error_.ok()) {
-            return SegmentationResult{
-                .instances = {},
-                .metadata = InferenceMetadata{.task = TaskKind::seg},
-                .error = init_error_,
-            };
-        }
-
-        auto input_info_result =
-            detail::select_primary_input(*engine_, "segmentation");
-        if (!input_info_result.ok()) {
-            return SegmentationResult{
-                .instances = {},
-                .metadata = InferenceMetadata{.task = TaskKind::seg},
-                .error = input_info_result.error,
-            };
-        }
-
-        auto preprocess_result = detail::preprocess_image(
-            image, binding_.preprocess, input_info_result.value->name);
-        if (!preprocess_result.ok()) {
-            return SegmentationResult{
-                .instances = {},
-                .metadata = InferenceMetadata{.task = TaskKind::seg},
-                .error = preprocess_result.error,
-            };
-        }
-
-        detail::RawInputTensor input{
-            .info = preprocess_result.value->tensor.info,
-            .bytes = preprocess_result.value->tensor.bytes(),
-        };
-        auto outputs_result = engine_->run(input);
-        if (!outputs_result.ok()) {
-            return SegmentationResult{
-                .instances = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_),
-                .error = outputs_result.error,
-            };
-        }
-
-        auto decoded_result =
-            detail::decode_segmentation(*outputs_result.value, decode_spec_);
-        if (!decoded_result.ok()) {
-            return SegmentationResult{
-                .instances = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_),
-                .error = decoded_result.error,
-            };
-        }
-
-        return SegmentationResult{
-            .instances = detail::postprocess_segmentation(
-                std::move(decoded_result.value->candidates),
-                decoded_result.value->proto, preprocess_result.value->record,
-                options_, spec_),
-            .metadata =
-                make_metadata(*engine_, *preprocess_result.value, session_),
-            .error = {},
-        };
+    static Result<AdapterBindingSpec> probe(
+        const ModelSpec& spec, const detail::SessionDescription& model) {
+        return adapters::ultralytics::probe_segmentation(spec, model.inputs,
+                                                         model.outputs);
     }
 
-private:
-    AdapterBindingSpec binding_{};
-    ModelSpec spec_;
-    SessionOptions session_;
-    SegmentationOptions options_;
-    std::shared_ptr<detail::RuntimeEngine> engine_{};
-    detail::SegmentationDecodeSpec decode_spec_{};
-    Error init_error_{};
+    static Output finish(const detail::RawOutputTensors& outputs,
+                         const DecodeSpec& decode_spec,
+                         const PreprocessRecord& record, const Options& options,
+                         const ModelSpec& model) {
+        auto decoded = detail::decode_segmentation(
+            outputs, decode_spec, options.confidence_threshold);
+        if (!decoded.ok()) {
+            return {.error = std::move(decoded.error)};
+        }
+
+        return {.instances = detail::postprocess_segmentation(
+                    std::move(decoded.value->candidates), decoded.value->proto,
+                    record, options, model)};
+    }
 };
+
+using RuntimeSegmenter = detail::TaskRuntime<SegmentationTraits>;
 
 }  // namespace
 
 std::unique_ptr<Segmenter> create_segmenter(ModelSpec spec,
                                             SessionOptions session,
                                             SegmentationOptions options) {
-    spec.task = TaskKind::seg;
-    auto binding_result =
-        adapters::ultralytics::probe_segmentation_model(spec, session);
-    if (!binding_result.ok()) {
-        return std::make_unique<RuntimeSegmenter>(
-            std::move(spec), std::move(session), std::move(options),
-            std::move(binding_result.error));
-    }
-
-    auto engine_result =
-        detail::RuntimeEngine::create(binding_result.value->model, session);
-    if (!engine_result.ok()) {
-        return std::make_unique<RuntimeSegmenter>(
-            binding_result.value->model, std::move(session), std::move(options),
-            std::move(engine_result.error));
-    }
-
-    return std::make_unique<RuntimeSegmenter>(
-        std::move(*binding_result.value), std::move(session),
-        std::move(options),
-        std::shared_ptr<detail::RuntimeEngine>(std::move(*engine_result.value)));
+    return RuntimeSegmenter::create(std::move(spec), std::move(session),
+                                    std::move(options));
 }
 
 namespace detail
@@ -344,18 +159,7 @@ Result<SegmentationDecodeSpec> segmentation_decode_spec_from_binding(
                         .component = std::string{"segmentation"}})};
     }
 
-    DetectionLayout layout = DetectionLayout::xywh_class_scores_last;
-    switch (binding.segmentation->layout) {
-        case DetectionHeadLayout::xywh_class_scores_last:
-            layout = DetectionLayout::xywh_class_scores_last;
-            break;
-        case DetectionHeadLayout::xywh_class_scores_first:
-            layout = DetectionLayout::xywh_class_scores_first;
-            break;
-        case DetectionHeadLayout::xyxy_score_class:
-            layout = DetectionLayout::xyxy_score_class;
-            break;
-    }
+    const DetectionLayout layout = binding.segmentation->layout;
 
     return {.value = SegmentationDecodeSpec{
                 .output_index = *prediction_index,
@@ -369,8 +173,9 @@ Result<SegmentationDecodeSpec> segmentation_decode_spec_from_binding(
             .error = {}};
 }
 
-Result<DecodedSegmentation> decode_segmentation(const RawOutputTensors& outputs,
-                                                const SegmentationDecodeSpec& spec) {
+Result<DecodedSegmentation> decode_segmentation(
+    const RawOutputTensors& outputs, const SegmentationDecodeSpec& spec,
+    float min_score) {
     if (spec.output_index >= outputs.size() ||
         spec.proto_output_index >= outputs.size()) {
         return {.error = make_error(
@@ -388,7 +193,7 @@ Result<DecodedSegmentation> decode_segmentation(const RawOutputTensors& outputs,
                     })};
     }
 
-    const auto proto_values_result = copy_float_tensor_data(
+    auto proto_values_result = copy_float_tensor_data(
         outputs[spec.proto_output_index], "segmentation_decoder");
     if (!proto_values_result.ok()) {
         return {.error = proto_values_result.error};
@@ -425,13 +230,13 @@ Result<DecodedSegmentation> decode_segmentation(const RawOutputTensors& outputs,
                     })};
     }
 
-    auto prediction_values_result = copy_float_tensor_data(
-        outputs[spec.output_index], "segmentation_decoder");
+    auto prediction_values_result =
+        float_tensor_view(outputs[spec.output_index], "segmentation_decoder");
     if (!prediction_values_result.ok()) {
         return {.error = prediction_values_result.error};
     }
 
-    const std::vector<float>& values = *prediction_values_result.value;
+    const std::span<const float> values = *prediction_values_result.value;
     std::vector<SegmentationCandidate> candidates{};
     candidates.reserve(spec.proposal_count);
     const std::size_t stride = 4 + spec.class_count + spec.mask_channel_count;
@@ -458,9 +263,14 @@ Result<DecodedSegmentation> decode_segmentation(const RawOutputTensors& outputs,
             const auto class_it = std::max_element(class_begin, class_end);
             const ClassId class_id = static_cast<ClassId>(
                 std::distance(class_begin, class_it));
+            const float best_score = class_it == class_end ? 0.0F : *class_it;
+            if (best_score < min_score) {
+                continue;
+            }
+
             candidates.push_back(SegmentationCandidate{
                 .bbox = xywh_to_rect(row[0], row[1], row[2], row[3]),
-                .score = class_it == class_end ? 0.0F : *class_it,
+                .score = best_score,
                 .class_id = class_id,
                 .mask_coefficients = std::vector<float>(
                     row + 4 + spec.class_count, row + stride),
@@ -483,15 +293,14 @@ Result<DecodedSegmentation> decode_segmentation(const RawOutputTensors& outputs,
                         })};
         }
 
+        const BestClasses best =
+            best_classes_by_channel(values.data() + proposal_stride * 4,
+                                    proposal_stride, spec.class_count);
         for (std::size_t i = 0; i < spec.proposal_count; ++i) {
-            float best_score = 0.0F;
-            ClassId class_id = 0;
-            for (std::size_t c = 0; c < spec.class_count; ++c) {
-                const float score = values[proposal_stride * (4 + c) + i];
-                if (score > best_score) {
-                    best_score = score;
-                    class_id = static_cast<ClassId>(c);
-                }
+            const float best_score = best.scores[i];
+            const ClassId class_id = best.ids[i];
+            if (best_score < min_score) {
+                continue;
             }
 
             std::vector<float> coefficients(spec.mask_channel_count, 0.0F);
@@ -519,14 +328,16 @@ Result<DecodedSegmentation> decode_segmentation(const RawOutputTensors& outputs,
                         .component = std::string{"segmentation_decoder"}})};
     }
 
-    return {.value = DecodedSegmentation{
-                .candidates = std::move(candidates),
-                .proto = ProtoMaskTensor{
-                    .size = spec.proto_size,
-                    .channel_count = spec.mask_channel_count,
-                    .values = *proto_values_result.value,
+    return {.value =
+                DecodedSegmentation{
+                    .candidates = std::move(candidates),
+                    .proto =
+                        ProtoMaskTensor{
+                            .size = spec.proto_size,
+                            .channel_count = spec.mask_channel_count,
+                            .values = std::move(*proto_values_result.value),
+                        },
                 },
-            },
             .error = {}};
 }
 
@@ -545,21 +356,6 @@ SegmentationMask project_segmentation_mask(const SegmentationCandidate& candidat
         return mask;
     }
 
-    std::vector<float> proto_logits(
-        static_cast<std::size_t>(proto.size.width * proto.size.height), 0.0F);
-    for (int y = 0; y < proto.size.height; ++y) {
-        for (int x = 0; x < proto.size.width; ++x) {
-            float value = 0.0F;
-            for (std::size_t channel = 0; channel < proto.channel_count;
-                 ++channel) {
-                value += candidate.mask_coefficients[channel] *
-                         proto.values[proto_index(proto, channel, y, x)];
-            }
-            proto_logits[static_cast<std::size_t>(y * proto.size.width + x)] =
-                value;
-        }
-    }
-
     const RectF source_bbox = unmap_rect(candidate.bbox, record);
     const int x0 = std::max(0, static_cast<int>(std::floor(source_bbox.x)));
     const int y0 = std::max(0, static_cast<int>(std::floor(source_bbox.y)));
@@ -569,33 +365,82 @@ SegmentationMask project_segmentation_mask(const SegmentationCandidate& candidat
     const int y1 = std::min(mask.size.height,
                             static_cast<int>(std::ceil(source_bbox.y +
                                                        source_bbox.height)));
+    if (x0 >= x1 || y0 >= y1) {
+        return mask;
+    }
+
+    float offset_x = 0.0F;
+    float offset_y = 0.0F;
+    if (record.resize_mode == ResizeMode::letterbox) {
+        offset_x = static_cast<float>(record.padding.left);
+        offset_y = static_cast<float>(record.padding.top);
+    }
+    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
+        offset_x = -static_cast<float>(record.crop->x);
+        offset_y = -static_cast<float>(record.crop->y);
+    }
+
+    const std::vector<ProtoTap> columns = proto_taps(
+        x0, x1, record.resize_scale.x, offset_x, candidate.bbox.x,
+        candidate.bbox.width, proto.size.width, record.target_size.width);
+    const std::vector<ProtoTap> rows = proto_taps(
+        y0, y1, record.resize_scale.y, offset_y, candidate.bbox.y,
+        candidate.bbox.height, proto.size.height, record.target_size.height);
+
+    // Mask logits for just the part of the proto tensor the box samples,
+    // summed one channel at a time over contiguous rows.
+    const int column_begin = columns.front().first;
+    const int column_count = columns.back().second - column_begin + 1;
+    const int row_begin = rows.front().first;
+    const int row_count = rows.back().second - row_begin + 1;
+    std::vector<float> logits(
+        static_cast<std::size_t>(column_count) * row_count, 0.0F);
+    for (std::size_t channel = 0; channel < proto.channel_count; ++channel) {
+        const float coefficient = candidate.mask_coefficients[channel];
+        for (int row = 0; row < row_count; ++row) {
+            const float* in =
+                proto.values.data() +
+                proto_index(proto, channel, row_begin + row, column_begin);
+            float* out =
+                logits.data() + static_cast<std::size_t>(row) * column_count;
+            for (int column = 0; column < column_count; ++column) {
+                out[column] += coefficient * in[column];
+            }
+        }
+    }
 
     for (int y = y0; y < y1; ++y) {
+        const ProtoTap& row = rows[static_cast<std::size_t>(y - y0)];
+        if (!row.inside) {
+            continue;
+        }
+
+        const float* top =
+            logits.data() +
+            static_cast<std::size_t>(row.first - row_begin) * column_count;
+        const float* bottom =
+            logits.data() +
+            static_cast<std::size_t>(row.second - row_begin) * column_count;
+        std::uint8_t* out =
+            mask.data.data() + static_cast<std::size_t>(y) * mask.size.width;
         for (int x = x0; x < x1; ++x) {
-            const Point2f model_point = map_source_to_model(
-                static_cast<float>(x), static_cast<float>(y), record);
-            if (model_point.x < candidate.bbox.x ||
-                model_point.y < candidate.bbox.y ||
-                model_point.x >= candidate.bbox.x + candidate.bbox.width ||
-                model_point.y >= candidate.bbox.y + candidate.bbox.height) {
+            const ProtoTap& column = columns[static_cast<std::size_t>(x - x0)];
+            if (!column.inside) {
                 continue;
             }
 
-            const float proto_x =
-                ((model_point.x + 0.5F) * static_cast<float>(proto.size.width) /
-                     static_cast<float>(record.target_size.width)) -
-                0.5F;
-            const float proto_y =
-                ((model_point.y + 0.5F) *
-                     static_cast<float>(proto.size.height) /
-                     static_cast<float>(record.target_size.height)) -
-                0.5F;
-            const float value = bilinear_sample_plane(proto_logits, proto.size,
-                                                      proto_x, proto_y);
-            if (value > 0.0F || sigmoid(value) > threshold) {
-                mask.data[static_cast<std::size_t>(y) *
-                              static_cast<std::size_t>(mask.size.width) +
-                          static_cast<std::size_t>(x)] = 1;
+            const int first = column.first - column_begin;
+            const int second = column.second - column_begin;
+            const float dx = column.fraction;
+            const float value =
+                (top[first] * (1.0F - dx) + top[second] * dx) *
+                    (1.0F - row.fraction) +
+                (bottom[first] * (1.0F - dx) + bottom[second] * dx) *
+                    row.fraction;
+            // A logit at or below zero is a probability of at most one half.
+            if (value > 0.0F ||
+                (threshold < 0.5F && sigmoid(value) > threshold)) {
+                out[x] = 1;
             }
         }
     }
@@ -662,11 +507,9 @@ std::vector<SegmentationInstance> postprocess_segmentation(
 std::unique_ptr<Segmenter> create_segmenter_with_engine(
     AdapterBindingSpec binding, SessionOptions session,
     SegmentationOptions options, std::shared_ptr<RuntimeEngine> engine) {
-    binding.model.task = TaskKind::seg;
-    return std::make_unique<RuntimeSegmenter>(std::move(binding),
-                                              std::move(session),
-                                              std::move(options),
-                                              std::move(engine));
+    return RuntimeSegmenter::create_with_engine(
+        std::move(binding), std::move(session), std::move(options),
+        std::move(engine));
 }
 
 }  // namespace detail

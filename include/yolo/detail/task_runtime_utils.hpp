@@ -38,6 +38,43 @@ namespace yolo::detail
     std::optional<std::size_t> count, std::string_view component,
     std::string_view count_label);
 
+// The best class of every proposal in a [classes][proposals] score block. As
+// the decoders always did, a proposal with no positive score is class 0 with
+// score 0.
+struct BestClasses
+{
+    std::vector<float> scores{};
+    std::vector<ClassId> ids{};
+};
+[[nodiscard]] BestClasses best_classes_by_channel(const float* scores,
+                                                  std::size_t proposal_count,
+                                                  std::size_t class_count);
+
+[[nodiscard]] float intersection_over_union(const RectF& a, const RectF& b);
+[[nodiscard]] RectF xywh_to_rect(float cx, float cy, float w, float h);
+// Map model-space geometry back to source-image coordinates, clamped to it.
+[[nodiscard]] RectF unmap_rect(const RectF& rect,
+                               const PreprocessRecord& record);
+[[nodiscard]] Point2f unmap_point(const Point2f& point,
+                                  const PreprocessRecord& record);
+[[nodiscard]] std::optional<std::string> label_for(const ModelSpec& spec,
+                                                   ClassId class_id);
+
+// Outcome of preprocessing an image and running the engine on it. `outputs` is
+// set on success; `preprocessed` is set once preprocessing succeeded, so a
+// failed engine run can still report preprocess metadata.
+struct EngineRun
+{
+    std::optional<PreprocessedImage> preprocessed{};
+    std::optional<RawOutputTensors> outputs{};
+    Error error{};
+};
+
+[[nodiscard]] EngineRun run_engine_on_image(const RuntimeEngine& engine,
+                                            const PreprocessPolicy& policy,
+                                            const ImageView& image,
+                                            std::string_view component);
+
 [[nodiscard]] InferenceMetadata make_common_metadata(
     TaskKind task, const ModelSpec& model, const PreprocessRecord& preprocessed,
     const SessionOptions& session, std::vector<TensorInfo> outputs,

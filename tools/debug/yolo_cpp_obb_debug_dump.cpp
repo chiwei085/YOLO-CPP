@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../support/json_dump.hpp"
 #include "ppm_loader/image_ppm.hpp"
 #include "support/cli.hpp"
 #include "yolo/adapters/ultralytics.hpp"
@@ -18,6 +19,11 @@
 
 namespace
 {
+
+using tools::escape_json;
+using tools::write_float_list;
+using tools::write_int_list;
+using tools::write_padding;
 
 using yolo::ClassId;
 using yolo::ModelSpec;
@@ -33,50 +39,6 @@ using yolo::Size2i;
 using yolo::TaskKind;
 using yolo::detail::ObbCandidate;
 
-std::string escape_json(std::string_view value) {
-    std::string escaped{};
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\':
-                escaped += "\\\\";
-                break;
-            case '"':
-                escaped += "\\\"";
-                break;
-            case '\n':
-                escaped += "\\n";
-                break;
-            default:
-                escaped.push_back(ch);
-                break;
-        }
-    }
-    return escaped;
-}
-
-void write_float_list(std::ostream& stream, const std::vector<float>& values) {
-    stream << '[';
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        if (i > 0) {
-            stream << ',';
-        }
-        stream << values[i];
-    }
-    stream << ']';
-}
-
-void write_int_list(std::ostream& stream, const std::vector<int>& values) {
-    stream << '[';
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        if (i > 0) {
-            stream << ',';
-        }
-        stream << values[i];
-    }
-    stream << ']';
-}
-
 void write_point(std::ostream& stream, const Point2f& point) {
     stream << '[' << point.x << ',' << point.y << ']';
 }
@@ -87,12 +49,6 @@ void write_size(std::ostream& stream, const Size2f& size) {
 
 void write_size_i(std::ostream& stream, const Size2i& size) {
     stream << '[' << size.width << ',' << size.height << ']';
-}
-
-void write_padding(std::ostream& stream, const Padding2i& padding) {
-    stream << "{\"left\":" << padding.left << ",\"top\":" << padding.top
-           << ",\"right\":" << padding.right << ",\"bottom\":" << padding.bottom
-           << '}';
 }
 
 void write_preprocess_record(std::ostream& stream,
@@ -418,6 +374,7 @@ int main(int argc, char** argv) {
         binding_result.value->model);
 
     std::ostringstream json{};
+    json.precision(9);  // enough to round-trip a float
     std::vector<int> preprocess_shape{};
     for (const auto& dim : preprocess_result.value->tensor.info.shape.dims) {
         preprocess_shape.push_back(static_cast<int>(dim.value.value_or(0)));

@@ -63,6 +63,21 @@ struct PreprocessRecord
     TensorLayout tensor_layout{TensorLayout::nchw};
 };
 
+[[nodiscard]] constexpr int channel_count(PixelFormat format) noexcept {
+    switch (format) {
+        case PixelFormat::gray8:
+            return 1;
+        case PixelFormat::bgr8:
+        case PixelFormat::rgb8:
+            return 3;
+        case PixelFormat::bgra8:
+        case PixelFormat::rgba8:
+            return 4;
+    }
+
+    return 0;
+}
+
 struct ImageView
 {
     std::span<const std::byte> bytes{};
@@ -75,18 +90,7 @@ struct ImageView
     }
 
     [[nodiscard]] constexpr int channels() const noexcept {
-        switch (format) {
-            case PixelFormat::gray8:
-                return 1;
-            case PixelFormat::bgr8:
-            case PixelFormat::rgb8:
-                return 3;
-            case PixelFormat::bgra8:
-            case PixelFormat::rgba8:
-                return 4;
-        }
-
-        return 0;
+        return channel_count(format);
     }
 };
 

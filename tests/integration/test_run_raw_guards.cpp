@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
 namespace
@@ -7,11 +8,10 @@ namespace
 
 TEST_CASE("run_raw surfaces preprocess guard failures on empty image",
           "[integration][raw]") {
-    auto pipeline_result = yolo::create_pipeline(
-        yolo::ModelSpec{
-            .path = YOLO_CPP_TEST_DETECT_MODEL,
-            .task = yolo::TaskKind::detect,
-        });
+    auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
+        .path = yolo::test::detect_model_path,
+        .task = yolo::TaskKind::detect,
+    });
     if (!pipeline_result.ok()) {
         SKIP(pipeline_result.error.message);
     }

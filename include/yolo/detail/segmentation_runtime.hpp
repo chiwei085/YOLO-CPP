@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -49,8 +50,10 @@ struct DecodedSegmentation
 [[nodiscard]] Result<SegmentationDecodeSpec> segmentation_decode_spec_from_binding(
     const adapters::ultralytics::AdapterBindingSpec& binding);
 
+// Proposals scoring below `min_score` are dropped without being decoded.
 [[nodiscard]] Result<DecodedSegmentation> decode_segmentation(
-    const RawOutputTensors& outputs, const SegmentationDecodeSpec& spec);
+    const RawOutputTensors& outputs, const SegmentationDecodeSpec& spec,
+    float min_score = std::numeric_limits<float>::lowest());
 
 [[nodiscard]] SegmentationMask project_segmentation_mask(
     const SegmentationCandidate& candidate, const ProtoMaskTensor& proto,
@@ -60,9 +63,5 @@ struct DecodedSegmentation
     std::vector<SegmentationCandidate> candidates, const ProtoMaskTensor& proto,
     const PreprocessRecord& record, const SegmentationOptions& options,
     const ModelSpec& spec);
-
-[[nodiscard]] std::unique_ptr<Segmenter> create_segmenter_with_engine(
-    adapters::ultralytics::AdapterBindingSpec binding, SessionOptions session,
-    SegmentationOptions options, std::shared_ptr<RuntimeEngine> engine);
 
 }  // namespace yolo::detail

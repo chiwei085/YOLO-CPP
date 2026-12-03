@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../support/json_dump.hpp"
 #include "ppm_loader/image_ppm.hpp"
 #include "support/cli.hpp"
 #include "yolo/adapters/ultralytics.hpp"
@@ -19,6 +20,11 @@
 
 namespace
 {
+
+using tools::escape_json;
+using tools::write_float_list;
+using tools::write_int_list;
+using tools::write_padding;
 
 using yolo::ClassId;
 using yolo::ModelSpec;
@@ -33,61 +39,13 @@ using yolo::SessionOptions;
 using yolo::Size2i;
 using yolo::TaskKind;
 using yolo::adapters::ultralytics::AdapterBindingSpec;
+using yolo::detail::intersection_over_union;
 using yolo::detail::PoseCandidate;
-
-std::string escape_json(std::string_view value) {
-    std::string escaped{};
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\':
-                escaped += "\\\\";
-                break;
-            case '"':
-                escaped += "\\\"";
-                break;
-            case '\n':
-                escaped += "\\n";
-                break;
-            default:
-                escaped.push_back(ch);
-                break;
-        }
-    }
-
-    return escaped;
-}
-
-void write_float_list(std::ostream& stream, const std::vector<float>& values) {
-    stream << '[';
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        if (i > 0) {
-            stream << ',';
-        }
-        stream << values[i];
-    }
-    stream << ']';
-}
-
-void write_int_list(std::ostream& stream, const std::vector<int>& values) {
-    stream << '[';
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        if (i > 0) {
-            stream << ',';
-        }
-        stream << values[i];
-    }
-    stream << ']';
-}
+using yolo::detail::unmap_point;
+using yolo::detail::unmap_rect;
 
 void write_size(std::ostream& stream, const Size2i& size) {
     stream << '[' << size.width << ',' << size.height << ']';
-}
-
-void write_padding(std::ostream& stream, const Padding2i& padding) {
-    stream << "{\"left\":" << padding.left << ",\"top\":" << padding.top
-           << ",\"right\":" << padding.right << ",\"bottom\":" << padding.bottom
-           << '}';
 }
 
 void write_preprocess_record(std::ostream& stream,
@@ -111,82 +69,6 @@ void write_point(std::ostream& stream, const Point2f& point) {
 void write_bbox_xywh(std::ostream& stream, const RectF& bbox) {
     stream << '[' << bbox.x << ',' << bbox.y << ',' << bbox.width << ','
            << bbox.height << ']';
-}
-
-float intersection_over_union(const RectF& a, const RectF& b) {
-    const float x1 = std::max(a.x, b.x);
-    const float y1 = std::max(a.y, b.y);
-    const float x2 = std::min(a.x + a.width, b.x + b.width);
-    const float y2 = std::min(a.y + a.height, b.y + b.height);
-    const float w = std::max(0.0F, x2 - x1);
-    const float h = std::max(0.0F, y2 - y1);
-    const float inter = w * h;
-    const float denom = a.area() + b.area() - inter;
-    return denom > 0.0F ? inter / denom : 0.0F;
-}
-
-RectF unmap_rect(const RectF& rect, const PreprocessRecord& record) {
-    RectF unmapped = rect;
-    if (record.resize_mode == ResizeMode::letterbox) {
-        unmapped.x = (unmapped.x - static_cast<float>(record.padding.left)) /
-                     record.resize_scale.x;
-        unmapped.y = (unmapped.y - static_cast<float>(record.padding.top)) /
-                     record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        unmapped.x = (unmapped.x + static_cast<float>(record.crop->x)) /
-                     record.resize_scale.x;
-        unmapped.y = (unmapped.y + static_cast<float>(record.crop->y)) /
-                     record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-    else {
-        unmapped.x /= record.resize_scale.x;
-        unmapped.y /= record.resize_scale.y;
-        unmapped.width /= record.resize_scale.x;
-        unmapped.height /= record.resize_scale.y;
-    }
-
-    unmapped.x = std::clamp(unmapped.x, 0.0F,
-                            static_cast<float>(record.source_size.width));
-    unmapped.y = std::clamp(unmapped.y, 0.0F,
-                            static_cast<float>(record.source_size.height));
-    unmapped.width =
-        std::clamp(unmapped.width, 0.0F,
-                   static_cast<float>(record.source_size.width) - unmapped.x);
-    unmapped.height =
-        std::clamp(unmapped.height, 0.0F,
-                   static_cast<float>(record.source_size.height) - unmapped.y);
-    return unmapped;
-}
-
-Point2f unmap_point(const Point2f& point, const PreprocessRecord& record) {
-    Point2f restored = point;
-    if (record.resize_mode == ResizeMode::letterbox) {
-        restored.x = (restored.x - static_cast<float>(record.padding.left)) /
-                     record.resize_scale.x;
-        restored.y = (restored.y - static_cast<float>(record.padding.top)) /
-                     record.resize_scale.y;
-    }
-    else if (record.resize_mode == ResizeMode::resize_crop && record.crop) {
-        restored.x = (restored.x + static_cast<float>(record.crop->x)) /
-                     record.resize_scale.x;
-        restored.y = (restored.y + static_cast<float>(record.crop->y)) /
-                     record.resize_scale.y;
-    }
-    else {
-        restored.x /= record.resize_scale.x;
-        restored.y /= record.resize_scale.y;
-    }
-
-    restored.x = std::clamp(restored.x, 0.0F,
-                            static_cast<float>(record.source_size.width));
-    restored.y = std::clamp(restored.y, 0.0F,
-                            static_cast<float>(record.source_size.height));
-    return restored;
 }
 
 struct CandidateSnapshot
@@ -408,6 +290,7 @@ int main(int argc, char** argv) {
         options, binding_result.value->model);
 
     std::ostringstream json{};
+    json.precision(9);  // enough to round-trip a float
     std::vector<int> preprocess_shape{};
     preprocess_shape.reserve(
         preprocess_result.value->tensor.info.shape.dims.size());

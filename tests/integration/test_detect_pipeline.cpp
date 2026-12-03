@@ -2,18 +2,17 @@
 
 #include <vector>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
 namespace
 {
 
 std::unique_ptr<yolo::Pipeline> require_detect_pipeline() {
-    auto pipeline_result = yolo::create_pipeline(
-        yolo::ModelSpec{
-            .path = YOLO_CPP_TEST_DETECT_MODEL,
-            .task = yolo::TaskKind::detect,
-        });
+    auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
+        .path = yolo::test::detect_model_path,
+        .task = yolo::TaskKind::detect,
+    });
     if (!pipeline_result.ok()) {
         SKIP(pipeline_result.error.message);
     }

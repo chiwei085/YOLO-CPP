@@ -1,7 +1,8 @@
-#include "yolo/detail/detection_runtime.hpp"
-
 #include <algorithm>
 #include <string>
+
+#include "yolo/detail/detection_runtime.hpp"
+#include "yolo/detail/task_runtime_utils.hpp"
 
 namespace yolo::detail
 {
@@ -11,15 +12,6 @@ namespace
 using adapters::ultralytics::DetectionBindingSpec;
 using adapters::ultralytics::DetectionHeadLayout;
 using adapters::ultralytics::OutputRole;
-
-RectF xywh_to_rect(float cx, float cy, float w, float h) {
-    return RectF{
-        .x = cx - w * 0.5F,
-        .y = cy - h * 0.5F,
-        .width = w,
-        .height = h,
-    };
-}
 
 }  // namespace
 
@@ -40,18 +32,7 @@ Result<DetectionDecodeSpec> detection_decode_spec_from_binding(
     }
 
     const DetectionBindingSpec& detection = *binding.detection;
-    DetectionLayout layout = DetectionLayout::xywh_class_scores_last;
-    switch (detection.layout) {
-        case DetectionHeadLayout::xywh_class_scores_last:
-            layout = DetectionLayout::xywh_class_scores_last;
-            break;
-        case DetectionHeadLayout::xywh_class_scores_first:
-            layout = DetectionLayout::xywh_class_scores_first;
-            break;
-        case DetectionHeadLayout::xyxy_score_class:
-            layout = DetectionLayout::xyxy_score_class;
-            break;
-    }
+    const DetectionLayout layout = detection.layout;
 
     std::size_t output_index = binding.outputs.front().index;
     for (const auto& output : binding.outputs) {
@@ -87,12 +68,12 @@ Result<std::vector<DetectionCandidate>> decode_detections(
     }
 
     const auto float_values_result =
-        copy_float_tensor_data(outputs[spec.output_index], "detection_decoder");
+        float_tensor_view(outputs[spec.output_index], "detection_decoder");
     if (!float_values_result.ok()) {
         return {.error = float_values_result.error};
     }
 
-    const std::vector<float>& values = *float_values_result.value;
+    const std::span<const float> values = *float_values_result.value;
     std::vector<DetectionCandidate> candidates{};
     candidates.reserve(spec.proposal_count);
 
@@ -146,21 +127,17 @@ Result<std::vector<DetectionCandidate>> decode_detections(
                         })};
         }
 
+        const BestClasses best =
+            best_classes_by_channel(values.data() + proposal_stride * 4,
+                                    proposal_stride, spec.class_count);
         for (std::size_t i = 0; i < spec.proposal_count; ++i) {
             const float cx = values[i];
             const float cy = values[proposal_stride + i];
             const float w = values[proposal_stride * 2 + i];
             const float h = values[proposal_stride * 3 + i];
 
-            float best_score = 0.0F;
-            ClassId class_id = 0;
-            for (std::size_t c = 0; c < spec.class_count; ++c) {
-                const float score = values[proposal_stride * (4 + c) + i];
-                if (score > best_score) {
-                    best_score = score;
-                    class_id = static_cast<ClassId>(c);
-                }
-            }
+            const float best_score = best.scores[i];
+            const ClassId class_id = best.ids[i];
 
             candidates.push_back(DetectionCandidate{
                 .bbox = xywh_to_rect(cx, cy, w, h),

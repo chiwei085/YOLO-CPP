@@ -1,41 +1,21 @@
 #include "yolo/detail/onnx_session.hpp"
 
+#include <onnxruntime_cxx_api.h>
+
 #include <array>
 #include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
 
-#if YOLO_CPP_HAS_ONNXRUNTIME
-#include <onnxruntime_cxx_api.h>
-#endif
+#include "yolo/detail/task_runtime_utils.hpp"
 
 namespace yolo::detail
 {
 namespace
 {
 
-std::string provider_name(ExecutionProvider provider) {
-    switch (provider) {
-        case ExecutionProvider::cpu:
-            return "cpu";
-        case ExecutionProvider::cuda:
-            return "cuda";
-        case ExecutionProvider::tensorrt:
-            return "tensorrt";
-    }
-
-    return "unknown";
-}
-
-std::string ort_type_name(
-#if YOLO_CPP_HAS_ONNXRUNTIME
-    ONNXTensorElementDataType data_type
-#else
-    int data_type
-#endif
-) {
-#if YOLO_CPP_HAS_ONNXRUNTIME
+std::string ort_type_name(ONNXTensorElementDataType data_type) {
     switch (data_type) {
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL:
             return "bool";
@@ -58,20 +38,10 @@ std::string ort_type_name(
         default:
             return "unsupported";
     }
-#else
-    static_cast<void>(data_type);
-    return "unsupported";
-#endif
 }
 
-Result<TensorDataType> from_ort_type(
-#if YOLO_CPP_HAS_ONNXRUNTIME
-    ONNXTensorElementDataType data_type, std::string_view tensor_name
-#else
-    int data_type, std::string_view tensor_name
-#endif
-) {
-#if YOLO_CPP_HAS_ONNXRUNTIME
+Result<TensorDataType> from_ort_type(ONNXTensorElementDataType data_type,
+                                     std::string_view tensor_name) {
     switch (data_type) {
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL:
             return {.value = TensorDataType::boolean, .error = {}};
@@ -101,17 +71,8 @@ Result<TensorDataType> from_ort_type(
                             .actual = ort_type_name(data_type),
                         })};
     }
-#else
-    static_cast<void>(data_type);
-    static_cast<void>(tensor_name);
-    return {.error = make_error(
-                ErrorCode::backend_error,
-                "ONNX Runtime backend is not available on this build.",
-                ErrorContext{.component = std::string{"onnx_session"}})};
-#endif
 }
 
-#if YOLO_CPP_HAS_ONNXRUNTIME
 Result<ONNXTensorElementDataType> to_ort_type(TensorDataType data_type,
                                               std::string_view tensor_name) {
     switch (data_type) {
@@ -146,9 +107,7 @@ Result<ONNXTensorElementDataType> to_ort_type(TensorDataType data_type,
                     .actual = format_data_type(data_type),
                 })};
 }
-#endif
 
-#if YOLO_CPP_HAS_ONNXRUNTIME
 TensorShape make_shape(const std::vector<std::int64_t>& dims) {
     TensorShape shape{};
     shape.dims.reserve(dims.size());
@@ -203,7 +162,6 @@ Result<TensorInfo> make_tensor_info(Ort::Session& session,
 
     return ORT_ENABLE_ALL;
 }
-#endif
 
 Error unsupported_provider_error(ExecutionProvider provider) {
     return make_error(
@@ -217,28 +175,6 @@ Error unsupported_provider_error(ExecutionProvider provider) {
         });
 }
 
-class StubOnnxSession final : public OnnxSession
-{
-public:
-    explicit StubOnnxSession(SessionDescription description)
-        : description_(std::move(description)) {}
-
-    const SessionDescription& description() const noexcept override {
-        return description_;
-    }
-
-    Result<RawOutputTensors> run(const RawInputTensor&) const override {
-        return {.error = make_error(
-                    ErrorCode::backend_error,
-                    "ONNX Runtime backend is not available on this build.",
-                    ErrorContext{.component = std::string{"onnx_session"}})};
-    }
-
-private:
-    SessionDescription description_{};
-};
-
-#if YOLO_CPP_HAS_ONNXRUNTIME
 class OrtOnnxSession final : public OnnxSession
 {
 public:
@@ -359,7 +295,6 @@ private:
     mutable Ort::Session session_;
     Ort::MemoryInfo memory_info_;
 };
-#endif
 
 }  // namespace
 
@@ -372,7 +307,6 @@ Result<std::unique_ptr<OnnxSession>> OnnxSession::create(
                     ErrorContext{.component = std::string{"onnx_session"}})};
     }
 
-#if YOLO_CPP_HAS_ONNXRUNTIME
     try {
         for (const ExecutionProviderOptions& provider_option :
              session_options.providers) {
@@ -434,17 +368,6 @@ Result<std::unique_ptr<OnnxSession>> OnnxSession::create(
                     ErrorCode::backend_error, exception.what(),
                     ErrorContext{.component = std::string{"onnx_session"}})};
     }
-#else
-    static_cast<void>(session_options);
-    return Result<std::unique_ptr<OnnxSession>>{
-        .value = std::unique_ptr<OnnxSession>(
-            new StubOnnxSession(SessionDescription{})),
-        .error =
-            make_error(ErrorCode::backend_error,
-                       "ONNX Runtime backend is not available on this build.",
-                       ErrorContext{.component = std::string{"onnx_session"}}),
-    };
-#endif
 }
 
 }  // namespace yolo::detail
