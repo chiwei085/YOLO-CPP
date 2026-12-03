@@ -52,7 +52,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--build-dir",
         default=str(default_build_dir()),
-        help="CMake build directory that contains yolo_cpp_parity_dump",
+        help="Build directory that contains yolo_cpp_parity_dump",
     )
     parser.add_argument(
         "--output-dir",

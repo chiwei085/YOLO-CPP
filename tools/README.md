@@ -19,12 +19,12 @@ Current binaries:
 - `debug/yolo_cpp_obb_debug_dump.cpp`
 - `dev/onnx_session_probe.cpp`
 - `dev/ort_session_probe.cpp`
-- `dev/ort_link_probe/`
 
 The `parity/` and `debug/` tools are part of the repo's supported validation
 workflow. The `dev/` probes are internal diagnostics and may evolve more
 freely.
 
-The source tree is organized by role, but the built executables still land in
-the top-level build directory, for example `build/dev/yolo_cpp_parity_dump`, so
-existing parity runners and docs do not need different invocation paths.
+The source tree is organized by role, but `mcpp build` puts every executable
+in one directory, `target/<triple>/<fingerprint>/bin/`. The parity runners pick
+the newest such directory by default; `mcpp run <tool> -- <args>` runs one
+directly.

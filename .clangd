@@ -1,9 +1,6 @@
 CompileFlags:
-  CompilationDatabase: build/dev
+  CompilationDatabase: .
   Add:
     - -std=gnu++20
     - -Iinclude
     - -Itests
-    - -Ibuild/dev/vcpkg_installed/x64-linux-dynamic/include
-    - -isystem
-    - build/dev/vcpkg_installed/x64-linux-dynamic/include/onnxruntime

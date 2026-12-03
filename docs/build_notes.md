@@ -1,73 +1,34 @@
 # Build Notes
 
 This document describes the current ONNX Runtime build baseline for YOLO-CPP.
-It focuses on the supported package shape and the parts users need to know when
-configuring the project.
 
 ## CPU Baseline
 
-The main CPU development path uses:
-
-- shared ONNX Runtime via `x64-linux-dynamic`
-- the repo's local ONNX overlay port in [`vcpkg-overlay-ports/onnx`](../vcpkg-overlay-ports/onnx)
-- `YOLO_CPP_ORT_PROVIDER=cpu`
-
-In practice, the normal CPU route is:
+The project is built with [mcpp](https://github.com/mcpp-community/mcpp); the
+manifest is [`mcpp.toml`](../mcpp.toml).
 
 ```bash
-cmake --preset dev --fresh
-cmake --build build/dev
+mcpp build
+mcpp test
 ```
+
+ONNX Runtime comes from the mcpp index as `compat.onnxruntime` 1.25.1, the
+official prebuilt CPU SDK (shared library). Its headers are included as
+`<onnxruntime_cxx_api.h>`.
 
 ## Why Shared ORT Is The Baseline
 
 This repo previously hit duplicate ONNX schema-registration failures when using
-static package shapes. Shared ONNX Runtime is the recommended baseline because
-it avoids the bad final-link shape that pulled standalone ONNX archives into
-the executable.
+static package shapes. The official shared SDK avoids the bad final-link shape
+that pulled standalone ONNX archives into the executable.
 
-That makes the main CPU path more stable for:
+## CUDA
 
-- local development
-- model-backed integration tests
-- parity and debug tooling that constructs `Ort::Session`
+There is no GPU ONNX Runtime package in the mcpp index yet, so the mcpp build
+is CPU-only. Requesting the `cuda` or `tensorrt` provider returns an
+unsupported-provider error.
 
-## Why The Repo Uses An ONNX Overlay Port
+## Optional OpenCV Examples
 
-Shared ORT was necessary, but it was not sufficient by itself.
-
-The stock vcpkg `onnxruntime` package expects the `onnx` port to be built with:
-
-```text
-ONNX_DISABLE_STATIC_REGISTRATION=ON
-```
-
-This repo therefore carries a local overlay port that applies that setting for
-the `onnx` package. Without it, model loading can still fail with duplicate
-schema-registration errors during `Ort::Session` creation.
-
-The overlay is part of the validated dependency baseline, not an optional extra
-patch for debugging.
-
-## What Users Need To Know
-
-- Use the provided presets instead of hand-assembling dependency paths.
-- Keep `VCPKG_ROOT` pointed at your local vcpkg checkout.
-- Treat `dev` as the main CPU baseline.
-- Treat `dev-opencv` as an optional local visualization route layered on top of
-  the same CPU dependency policy.
-
-If you configure with the repo presets, the required vcpkg environment and
-overlay-port settings are already wired in.
-
-## If Model Loading Starts Failing Again
-
-If you see duplicate schema-registration failures while creating an ONNX
-Runtime session:
-
-1. Confirm you configured with a repo preset.
-2. Confirm the build is using `x64-linux-dynamic`.
-3. Reconfigure from a fresh build tree so the overlay-backed package set is
-   resolved again.
-
-The first thing to inspect is dependency and package shape, not inference code.
+`mcpp build --features opencv` pulls `opencv.opencv` 5.0.0 (built from source)
+and adds `detect_opencv_viz` and `pose_opencv_viz`.

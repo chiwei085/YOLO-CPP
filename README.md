@@ -11,47 +11,30 @@ Minimal YOLO runtime in C++20 with a small facade API and task coverage for
 
 ## Prerequisites
 
-- CMake 3.20+
-- Ninja
-- a C++20 compiler
-- `vcpkg`
+- [mcpp](https://github.com/mcpp-community/mcpp) (`xlings install mcpp -y`)
 
-This repo assumes `VCPKG_ROOT` points at your local `vcpkg` checkout. The
-presets are written for:
-
-```bash
-export VCPKG_ROOT="$HOME/.local/share/vcpkg"
-```
-
-The repo presets already carry the extra `vcpkg` environment this project
-needs, so `cmake --preset ...` is the normal entry point.
+mcpp fetches the toolchain (GCC 16) and the dependencies declared in [`mcpp.toml`](mcpp.toml).
 
 ## Quick Start
 
-Choose one of these routes:
-
-- `dev`: build the library plus the minimal PPM examples
-- `dev-opencv`: build the library plus optional local OpenCV visualization examples in `Release`
-
 ### Minimal Route
 
-Configure and build:
+Build the library, the PPM examples, and the tools:
 
 ```bash
-cmake --preset dev --fresh
-cmake --build build/dev
+mcpp build
 ```
 
 Run detect:
 
 ```bash
-./build/dev/examples/detect_image /path/to/model.onnx /path/to/image.ppm
+mcpp run detect_image -- /path/to/model.onnx /path/to/image.ppm
 ```
 
 Run classify:
 
 ```bash
-./build/dev/examples/classify_image /path/to/model.onnx /path/to/image.ppm
+mcpp run classify_image -- /path/to/model.onnx /path/to/image.ppm
 ```
 
 If your input starts as `jpg` / `png`, convert it first:
@@ -64,47 +47,28 @@ magick input.jpg output.ppm
 
 This route is intentionally a local demo path, not part of the core library
 baseline. The core `yolo_cpp` target stays renderer-agnostic; OpenCV is only
-used by these example executables.
-
-Install OpenCV for your machine first. On Debian/Ubuntu that usually means:
+pulled in by the `opencv` feature, which adds these example executables.
 
 ```bash
-sudo apt install libopencv-dev
-```
-
-Configure and build:
-
-```bash
-cmake --preset dev-opencv --fresh
-cmake --build --preset build-opencv
-```
-
-This preset is set up as a `Release` example route so the visualization path
-matches the kind of build you would normally demo or screenshot.
-
-If CMake cannot locate OpenCV automatically on your system, pass an explicit
-package config path when configuring, for example:
-
-```bash
-cmake --preset dev-opencv --fresh -DOpenCV_DIR=/path/to/opencv/lib/cmake/opencv4
+mcpp build --features opencv
 ```
 
 Run detect with saved output:
 
 ```bash
-./build/dev-opencv/examples/detect_opencv_viz \
+mcpp run detect_opencv_viz --features opencv -- \
   /path/to/yolov8n.onnx \
   examples/assets/detect_demo.jpg \
-  build/dev-opencv/test1.detect.jpg
+  test1.detect.jpg
 ```
 
 Run pose with saved output:
 
 ```bash
-./build/dev-opencv/examples/pose_opencv_viz \
+mcpp run pose_opencv_viz --features opencv -- \
   /path/to/yolov8n-pose.onnx \
   examples/assets/pose_demo.jpg \
-  build/dev-opencv/test2.pose.jpg
+  test2.pose.jpg
 ```
 
 These examples load `jpg` / `png` directly and save annotated output images.
@@ -120,46 +84,21 @@ The source layout and helper split for both routes is summarized in
 
 ## Build Notes
 
-### CPU
-
-Use the `dev` preset from the quick start above.
-
-### CUDA
-
-Configure:
-
-```bash
-cmake --preset dev-cuda
-```
-
-Build:
-
-```bash
-cmake --build build/cuda
-```
-
-### Library-Only
-
-```bash
-cmake --preset dev -DYOLO_CPP_BUILD_EXAMPLES=OFF
-cmake --build build/dev
-```
+Builds are CPU-only: the mcpp index carries the official ONNX Runtime CPU SDK.
+For an optimized build, add `--profile release`.
 
 ## Tests
 
-Testing is enabled by default with `BUILD_TESTING=ON`.
-
-Build and run:
+Build and run everything:
 
 ```bash
-cmake --preset dev --fresh
-cmake --build build/dev --target check
+mcpp test
 ```
 
-Or:
+Model-free layers only:
 
 ```bash
-ctest --test-dir build/dev --output-on-failure
+mcpp test unit component adapter
 ```
 
 Test layers:
@@ -170,8 +109,9 @@ Test layers:
 - `tests/integration`: model-backed pipeline tests
 - `tests/parity`: manual parity checks against Ultralytics Python
 
-`unit` / `component` / `adapter` tests are model-free. Integration tests are
-only added when the required ONNX assets exist under `tests/assets/models/`.
+`unit` / `component` / `adapter` tests are model-free. Integration tests load
+the ONNX assets under `tests/assets/models/` and skip when one cannot be
+loaded.
 
 More detail lives in [`tests/README.md`](tests/README.md).
 
@@ -179,8 +119,6 @@ More detail lives in [`tests/README.md`](tests/README.md).
 
 - parity checks are available through the Python tooling under
   [`tests/parity`](tests/parity)
-- integration tests are only added when the required ONNX assets exist under
-  `tests/assets/models/`
 - `pose` and `obb` include extra debug helpers for parity investigation
 
 Run parity manually with the project test environment:

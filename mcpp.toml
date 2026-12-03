@@ -1,0 +1,85 @@
+[package]
+name        = "yolo_cpp"
+version     = "0.1.2"
+standard    = "c++20"
+description = "YOLO inference pipelines on ONNX Runtime"
+
+[toolchain]
+default = "gcc@16.1.0"
+
+[dependencies]
+compat.onnxruntime = { version = "1.25.1", visibility = "private" }
+
+[dev-dependencies]
+compat.catch2 = { version = "3.15.2", features = ["main"] }
+
+[build]
+include_dirs         = ["include", "examples", "tests"]
+private_include_dirs = ["examples", "tests"]
+compile_commands     = "compile_commands.json"
+defines = [
+    "YOLO_CPP_HAS_ONNXRUNTIME=1",
+    # Model paths are relative to the repo root, where `mcpp test` runs.
+    "YOLO_CPP_TEST_DETECT_MODEL=\"tests/assets/models/yolov8n.onnx\"",
+    "YOLO_CPP_TEST_CLASSIFY_MODEL=\"tests/assets/models/yolov8n-cls.onnx\"",
+    "YOLO_CPP_TEST_SEGMENT_MODEL=\"tests/assets/models/yolov8n-seg.onnx\"",
+    "YOLO_CPP_TEST_POSE_MODEL=\"tests/assets/models/yolov8n-pose.onnx\"",
+    "YOLO_CPP_TEST_OBB_MODEL=\"tests/assets/models/yolov8n-obb.onnx\"",
+]
+
+[test]
+programs = "directory"   # tests/unit, component, adapter, integration: one program each
+
+[targets.yolo_cpp]
+kind = "lib"
+
+# Examples
+[targets.detect_image]
+kind = "bin"
+main = "examples/ppm_loader/detect_image.cpp"
+
+[targets.classify_image]
+kind = "bin"
+main = "examples/ppm_loader/classify_image.cpp"
+
+# Tools
+[targets.yolo_cpp_parity_dump]
+kind = "bin"
+main = "tools/parity/yolo_cpp_parity_dump.cpp"
+
+[targets.yolo_cpp_segmentation_debug_dump]
+kind = "bin"
+main = "tools/debug/yolo_cpp_segmentation_debug_dump.cpp"
+
+[targets.yolo_cpp_pose_debug_dump]
+kind = "bin"
+main = "tools/debug/yolo_cpp_pose_debug_dump.cpp"
+
+[targets.yolo_cpp_obb_debug_dump]
+kind = "bin"
+main = "tools/debug/yolo_cpp_obb_debug_dump.cpp"
+
+[targets.onnx_session_probe]
+kind = "bin"
+main = "tools/dev/onnx_session_probe.cpp"
+
+[targets.ort_session_probe]
+kind = "bin"
+main = "tools/dev/ort_session_probe.cpp"
+
+# OpenCV visualization examples: mcpp build --features opencv
+[features]
+opencv = []
+
+[feature-deps.opencv]
+opencv.opencv = "5.0.0"
+
+[targets.detect_opencv_viz]
+kind = "bin"
+main = "examples/opencv_viz/detect_image.cpp"
+required_features = ["opencv"]
+
+[targets.pose_opencv_viz]
+kind = "bin"
+main = "examples/opencv_viz/pose_image.cpp"
+required_features = ["opencv"]

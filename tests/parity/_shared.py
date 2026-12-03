@@ -97,7 +97,12 @@ def repo_root() -> Path:
 
 
 def default_build_dir() -> Path:
-    return repo_root() / "build" / "dev"
+    # mcpp builds into target/<triple>/<fingerprint>/bin; take the newest.
+    bins = sorted(
+        (repo_root() / "target").glob("*/*/bin"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    return bins[-1] if bins else repo_root() / "target"
 
 
 def default_output_dir() -> Path:

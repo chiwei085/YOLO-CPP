@@ -7,10 +7,7 @@
 #include <vector>
 
 #if YOLO_CPP_HAS_ONNXRUNTIME
-#include <onnxruntime/onnxruntime_cxx_api.h>
-#if YOLO_CPP_ORT_WITH_CUDA
-#include <cuda_provider_factory.h>
-#endif
+#include <onnxruntime_cxx_api.h>
 #endif
 
 namespace yolo::detail
@@ -382,11 +379,6 @@ Result<std::unique_ptr<OnnxSession>> OnnxSession::create(
             if (provider_option.provider == ExecutionProvider::cpu) {
                 continue;
             }
-#if YOLO_CPP_ORT_WITH_CUDA
-            if (provider_option.provider == ExecutionProvider::cuda) {
-                continue;
-            }
-#endif
             return {.error =
                         unsupported_provider_error(provider_option.provider)};
         }
@@ -405,20 +397,6 @@ Result<std::unique_ptr<OnnxSession>> OnnxSession::create(
         if (session_options.enable_profiling) {
             ort_options.EnableProfiling("yolo_cpp");
         }
-
-#if YOLO_CPP_ORT_WITH_CUDA
-        for (const ExecutionProviderOptions& provider_option :
-             session_options.providers) {
-            if (provider_option.provider != ExecutionProvider::cuda) {
-                continue;
-            }
-
-            OrtCUDAProviderOptions cuda_options{};
-            cuda_options.device_id = provider_option.device_index;
-            Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_CUDA(
-                ort_options, &cuda_options));
-        }
-#endif
 
         Ort::Session session{env, spec.path.c_str(), ort_options};
         Ort::AllocatorWithDefaultOptions allocator{};
