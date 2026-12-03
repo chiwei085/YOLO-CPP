@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the two release archives into dist/ and check that each one works:
 #
-#   yolo-<version>-linux-x86_64.tar.gz          the `yolo` command, with every
+#   yoco-<version>-linux-x86_64.tar.gz          the `yoco` command, with every
 #                                               library it needs
 #   yolo_cpp-sdk-<version>-linux-x86_64.tar.gz  headers, libyolo_cpp.a, ONNX
 #                                               Runtime, CMake and pkg-config
@@ -25,15 +25,15 @@ model=$root/tests/assets/models/yolov8n.onnx
 image=$root/examples/assets/detect_demo.jpg
 
 # --- the command -----------------------------------------------------------
-cli=yolo-$version-$platform
-mcpp pack yolo --mode self-contained -o "$work/cli.tar.gz"
+cli=yoco-$version-$platform
+mcpp pack yoco --mode self-contained -o "$work/cli.tar.gz"
 mkdir "$work/cli"
 tar xzf "$work/cli.tar.gz" -C "$work/cli" --strip-components=1
 cp README.md "$work/cli/README.md"
 mv "$work/cli" "$work/$cli"
 tar czf "$dist/$cli.tar.gz" -C "$work" "$cli"
 
-env -i "$work/$cli/yolo" predict "$model" "$image" --save "$work/cli.jpg"
+env -i "$work/$cli/yoco" predict "$model" "$image" --save "$work/cli.jpg"
 
 # --- the SDK ---------------------------------------------------------------
 sdk=yolo_cpp-sdk-$version-$platform

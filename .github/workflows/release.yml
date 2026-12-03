@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag v<version> builds the `yolo` command and the prebuilt SDK and
+# Pushing a tag v<version> builds the `yoco` command and the prebuilt SDK and
 # attaches both to a GitHub release.
 on:
   push:

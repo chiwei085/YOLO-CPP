@@ -73,11 +73,11 @@ of the Python `onnxruntime` package on the same machine.
   is antialiased and may be non-ASCII; otherwise a built-in bitmap font is
   used. `yolo::save_image` writes PNG or JPEG. One `visualize_image` example
   replaces the two OpenCV ones.
-- A `yolo` command (`cli/yolo.cpp`): `yolo predict <model> <image>...
-  [--conf --iou --save --font --line-width --no-labels --no-conf]` and
-  `yolo info <model>`, for any supported task.
+- A `yoco` command (You Only C++ Once, `cli/yoco.cpp`): `yoco predict
+  <model> <image>... [--conf --iou --save --font --line-width --no-labels --no-conf]` and
+  `yoco info <model>`, for any supported task.
 - Release archives, built and checked by `tools/release/package.sh` and
-  published by a tag-triggered workflow: the `yolo` command with every library
+  published by a tag-triggered workflow: the `yoco` command with every library
   it needs, and a prebuilt SDK (headers, `libyolo_cpp.a`, ONNX Runtime, CMake
   and pkg-config files) for projects that do not build with mcpp.
 - `examples/consumer`: a separate project that depends on the library, built

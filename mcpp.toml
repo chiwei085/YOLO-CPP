@@ -8,7 +8,7 @@ description = "YOLO inference pipelines on ONNX Runtime"
 default = "gcc@16.1.0"
 
 [dependencies]
-compat.CLI11       = { version = "2.7.2", visibility = "private" }   # the yolo command only
+compat.CLI11       = { version = "2.7.2", visibility = "private" }   # the yoco command only
 compat.onnxruntime = { version = "1.25.1", visibility = "private" }
 
 [dev-dependencies]
@@ -29,9 +29,9 @@ programs = "directory"
 kind = "lib"
 
 # The command-line program
-[targets.yolo]
+[targets.yoco]
 kind = "bin"
-main = "cli/yolo.cpp"
+main = "cli/yoco.cpp"
 
 # Examples
 [targets.detect_image]

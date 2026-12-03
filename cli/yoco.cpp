@@ -1,8 +1,8 @@
-// The `yolo` command: run a model on images from the shell.
+// The `yoco` command: run a model on images from the shell.
 //
-//   yolo predict <model.onnx> <image>... [options]
-//   yolo info <model.onnx>
-//   yolo --help
+//   yoco predict <model.onnx> <image>... [options]
+//   yoco info <model.onnx>
+//   yoco --help
 
 #include <CLI/CLI.hpp>
 
@@ -219,7 +219,8 @@ int main(int argc, char** argv) {
         "Run Ultralytics YOLO ONNX models (detect, classify, segment, "
         "pose, obb).\nExport a model with: yolo export "
         "model=<weights>.pt format=onnx"};
-    app.set_version_flag("--version", "yolo " + std::string{yolo::kVersion});
+    app.name("yoco");
+    app.set_version_flag("--version", "yoco " + std::string{yolo::kVersion});
     app.require_subcommand(1);
 
     PredictArguments arguments{};
