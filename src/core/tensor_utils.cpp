@@ -1,6 +1,5 @@
 #include "yolo/detail/tensor_utils.hpp"
 
-#include <cstring>
 #include <sstream>
 
 namespace yolo::detail
@@ -35,8 +34,8 @@ std::optional<std::size_t> dense_byte_count(const TensorInfo& info) {
     return *element_count * tensor_element_size(info.data_type);
 }
 
-Result<std::vector<float>> copy_float_tensor_data(const RawTensor& tensor,
-                                                  std::string_view component) {
+Result<std::span<const float>> float_tensor_view(const RawTensor& tensor,
+                                                 std::string_view component) {
     if (tensor.info.data_type != TensorDataType::float32) {
         return {.error = make_type_error(component, tensor.info.name,
                                          TensorDataType::float32,
@@ -53,12 +52,23 @@ Result<std::vector<float>> copy_float_tensor_data(const RawTensor& tensor,
                     })};
     }
 
-    std::vector<float> values(tensor.storage.size() / sizeof(float));
-    if (!values.empty()) {
-        std::memcpy(values.data(), tensor.storage.data(), tensor.storage.size());
+    // Vector storage comes from operator new, so it is aligned for float.
+    return {.value =
+                std::span<const float>{
+                    reinterpret_cast<const float*>(tensor.storage.data()),
+                    tensor.storage.size() / sizeof(float)},
+            .error = {}};
+}
+
+Result<std::vector<float>> copy_float_tensor_data(const RawTensor& tensor,
+                                                  std::string_view component) {
+    const auto view = float_tensor_view(tensor, component);
+    if (!view.ok()) {
+        return {.error = view.error};
     }
 
-    return {.value = std::move(values), .error = {}};
+    return {.value = std::vector<float>(view.value->begin(), view.value->end()),
+            .error = {}};
 }
 
 std::string format_shape(const TensorShape& shape) {

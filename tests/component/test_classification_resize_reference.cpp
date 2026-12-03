@@ -1,7 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/detail/classification_resize.hpp"
 
 namespace

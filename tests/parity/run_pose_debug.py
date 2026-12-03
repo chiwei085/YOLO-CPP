@@ -2,78 +2,36 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import math
-import subprocess
 import tempfile
 from pathlib import Path
 
 try:
     from tests.parity._shared import (
+        letterbox_tensor,
         POSE_DEBUG_STAGES,
-        debug_comparison_path,
-        debug_dump_path,
         debug_tolerances,
-        default_build_dir,
-        default_output_dir,
-        extract_json_payload,
+        max_abs_diff,
         missing_asset_message,
-        ppm_input_path,
-        write_json,
+        parse_debug_args,
+        report_debug_results,
+        run_json_tool,
+        to_ppm,
+        xyxy_to_xywh,
     )
 except ModuleNotFoundError:
     from _shared import (
+        letterbox_tensor,
         POSE_DEBUG_STAGES,
-        debug_comparison_path,
-        debug_dump_path,
         debug_tolerances,
-        default_build_dir,
-        default_output_dir,
-        extract_json_payload,
+        max_abs_diff,
         missing_asset_message,
-        ppm_input_path,
-        write_json,
+        parse_debug_args,
+        report_debug_results,
+        run_json_tool,
+        to_ppm,
+        xyxy_to_xywh,
     )
-
-
-def parse_args() -> argparse.Namespace:
-    root = Path(__file__).resolve().parents[2]
-    parser = argparse.ArgumentParser(
-        description="Generate staged pose debug dumps for Python and C++"
-    )
-    parser.add_argument(
-        "--model",
-        default=str(
-            Path(__file__).resolve().parents[2]
-            / "tests"
-            / "assets"
-            / "models"
-            / "yolov8n-pose.onnx"
-        ),
-    )
-    parser.add_argument(
-        "--image",
-        default=str(root / "tests" / "assets" / "images" / "test2.jpg"),
-    )
-    parser.add_argument(
-        "--build-dir",
-        default=str(default_build_dir()),
-    )
-    parser.add_argument(
-        "--output-dir",
-        default=str(default_output_dir()),
-    )
-    return parser.parse_args()
-
-
-def xyxy_to_xywh(values: list[float]) -> list[float]:
-    return [
-        float(values[0]),
-        float(values[1]),
-        float(values[2] - values[0]),
-        float(values[3] - values[1]),
-    ]
 
 
 def build_python_debug(model_path: Path, image_path: Path) -> dict[str, object]:
@@ -89,48 +47,13 @@ def build_python_debug(model_path: Path, image_path: Path) -> dict[str, object]:
     if channels != 3:
         raise RuntimeError(f"expected 3-channel input, got {input_info.shape}")
 
-    original = np.array(Image.open(image_path).convert("RGB"), dtype=np.float32)
-    source_height, source_width = original.shape[:2]
-
-    scale = min(width / source_width, height / source_height)
-    resized_width = max(1, int(round(source_width * scale)))
-    resized_height = max(1, int(round(source_height * scale)))
-    pad_x = width - resized_width
-    pad_y = height - resized_height
-    pad_left = pad_x // 2
-    pad_top = pad_y // 2
-    pad_right = pad_x - pad_left
-    pad_bottom = pad_y - pad_top
-
-    tensor_hwc = np.full((height, width, 3), 114.0, dtype=np.float32)
-    inner_x = np.arange(resized_width, dtype=np.float32)
-    inner_y = np.arange(resized_height, dtype=np.float32)
-    source_x = (inner_x + 0.5) / scale - 0.5
-    source_y = (inner_y + 0.5) / scale - 0.5
-    source_x = np.clip(source_x, 0.0, source_width - 1.0)
-    source_y = np.clip(source_y, 0.0, source_height - 1.0)
-
-    x0 = np.floor(source_x).astype(np.int32)
-    y0 = np.floor(source_y).astype(np.int32)
-    x1 = np.minimum(x0 + 1, source_width - 1)
-    y1 = np.minimum(y0 + 1, source_height - 1)
-    dx = (source_x - x0).reshape(1, resized_width, 1)
-    dy = (source_y - y0).reshape(resized_height, 1, 1)
-
-    p00 = original[y0[:, None], x0[None, :]]
-    p10 = original[y0[:, None], x1[None, :]]
-    p01 = original[y1[:, None], x0[None, :]]
-    p11 = original[y1[:, None], x1[None, :]]
-    top = p00 * (1.0 - dx) + p10 * dx
-    bottom = p01 * (1.0 - dx) + p11 * dx
-    resized = top * (1.0 - dy) + bottom * dy
-    tensor_hwc[
-        pad_top : pad_top + resized_height,
-        pad_left : pad_left + resized_width,
-        :,
-    ] = resized
-
-    tensor = np.ascontiguousarray(tensor_hwc.transpose((2, 0, 1))[None]) / 255.0
+    (
+        tensor,
+        (source_width, source_height),
+        scale,
+        (resized_width, resized_height),
+        (pad_left, pad_top, pad_right, pad_bottom),
+    ) = letterbox_tensor(image_path, width, height)
 
     raw_outputs = session.run(None, {input_info.name: tensor})
     if len(raw_outputs) != 1:
@@ -191,9 +114,9 @@ def build_python_debug(model_path: Path, image_path: Path) -> dict[str, object]:
         keypoints = detections[:, 6:].view(detections.shape[0], keypoint_count, 3).clone()
         detections_scaled = detections.clone()
         detections_scaled[:, :4] = ops.scale_boxes(
-            (height, width), detections_scaled[:, :4], original.shape
+            (height, width), detections_scaled[:, :4], (source_height, source_width)
         )
-        keypoints = ops.scale_coords((height, width), keypoints, original.shape)
+        keypoints = ops.scale_coords((height, width), keypoints, (source_height, source_width))
 
         for index in range(detections.shape[0]):
             row = detections[index]
@@ -282,34 +205,6 @@ def build_python_debug(model_path: Path, image_path: Path) -> dict[str, object]:
             "poses": final_poses,
         },
     }
-
-
-def ppm_inputs(image_path: Path, scratch_dir: Path) -> Path:
-    from PIL import Image
-
-    ppm_path = scratch_dir / f"{image_path.stem}.ppm"
-    Image.open(image_path).convert("RGB").save(ppm_path, format="PPM")
-    return ppm_path
-
-
-def build_cpp_debug(tool_path: Path, model_path: Path, ppm_path: Path) -> dict[str, object]:
-    completed = subprocess.run(
-        [str(tool_path), str(model_path), str(ppm_path)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return extract_json_payload(
-        completed.stdout, completed.stderr, "C++ pose debug tool"
-    )
-
-
-def max_abs_diff(lhs: list[float], rhs: list[float]) -> float:
-    if len(lhs) != len(rhs):
-        return math.inf
-    if not lhs:
-        return 0.0
-    return max(abs(left - right) for left, right in zip(lhs, rhs))
 
 
 def compare_keypoints(lhs: list[dict[str, object]], rhs: list[dict[str, object]]) -> tuple[float, float]:
@@ -419,7 +314,11 @@ def compare_debug(python_payload: dict[str, object], cpp_payload: dict[str, obje
 
 
 def main() -> int:
-    args = parse_args()
+    args = parse_debug_args(
+        "Generate staged pose debug dumps for Python and C++",
+        "yolov8n-pose.onnx",
+        "test2.jpg",
+    )
     model_path = Path(args.model)
     image_path = Path(args.image)
     output_dir = Path(args.output_dir)
@@ -433,23 +332,17 @@ def main() -> int:
         raise SystemExit(missing_asset_message("tool", tool_path))
 
     with tempfile.TemporaryDirectory(prefix="yolo_cpp_pose_debug_") as scratch:
-        ppm_path = ppm_input_path(image_path, Path(scratch))
-        from PIL import Image
-
-        Image.open(image_path).convert("RGB").save(ppm_path, format="PPM")
+        ppm_path = to_ppm(image_path, Path(scratch))
         python_payload = build_python_debug(model_path, ppm_path)
-        cpp_payload = build_cpp_debug(tool_path, model_path, ppm_path)
+        cpp_payload = run_json_tool(
+            [str(tool_path), str(model_path), str(ppm_path)],
+            "C++ pose debug tool",
+        )
     comparison_payload = compare_debug(python_payload, cpp_payload)
 
-    write_json(debug_dump_path("pose", "python", output_dir), python_payload)
-    write_json(debug_dump_path("pose", "cpp", output_dir), cpp_payload)
-    write_json(debug_comparison_path("pose", output_dir), comparison_payload)
-
-    first_fail = comparison_payload["first_fail"]
-    if first_fail is None:
-        print("pose debug comparison: all stages within tolerance")
-    else:
-        print(f"pose debug comparison: first_fail={first_fail}")
+    report_debug_results(
+        "pose", "pose", output_dir, python_payload, cpp_payload, comparison_payload
+    )
     return 0
 
 

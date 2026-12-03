@@ -1,0 +1,16 @@
+// One translation unit for the whole program: the test headers are parsed
+// once instead of once per file. List every test_*.cpp here (CI checks).
+#include "test_classification_decode.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_classification_resize_numerics.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_classification_resize_reference.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_decode.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_decode_layouts.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_decode_validation.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_postprocess.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_postprocess_filtering.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_postprocess_nms.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_detection_postprocess_restore.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_obb_decode_contract.cpp"   // NOLINT(bugprone-suspicious-include)
+#include "test_pose_decode_contract.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_segmentation_decode_contract.cpp"  // NOLINT(bugprone-suspicious-include)
+#include "test_segmentation_mask_projection.cpp"  // NOLINT(bugprone-suspicious-include)

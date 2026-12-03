@@ -7,159 +7,194 @@ Minimal YOLO runtime in C++20 with a small facade API and task coverage for
 
 - supports `detect`, `classify`, `seg`, `pose`, and `obb`
 - includes integration tests and parity tooling
-- includes both minimal examples and OpenCV visualization examples
+- reads JPEG / PNG directly, and class names from the model file
+- draws results onto the image (boxes, labels, masks, skeletons) and saves it
+- no dependency beyond ONNX Runtime
 
-## Prerequisites
+## Install
 
-- CMake 3.20+
-- Ninja
-- a C++20 compiler
-- `vcpkg`
+Linux x86_64.
 
-This repo assumes `VCPKG_ROOT` points at your local `vcpkg` checkout. The
-presets are written for:
+### The `yoco` command
 
-```bash
-export VCPKG_ROOT="$HOME/.local/share/vcpkg"
-```
-
-The repo presets already carry the extra `vcpkg` environment this project
-needs, so `cmake --preset ...` is the normal entry point.
-
-## Quick Start
-
-Choose one of these routes:
-
-- `dev`: build the library plus the minimal PPM examples
-- `dev-opencv`: build the library plus optional local OpenCV visualization examples in `Release`
-
-### Minimal Route
-
-Configure and build:
+`yoco` (You Only C++ Once) runs a model on images from the shell.
 
 ```bash
-cmake --preset dev --fresh
-cmake --build build/dev
+curl -fsSL https://raw.githubusercontent.com/chiwei085/YOLO-CPP/main/install.sh | sh
 ```
 
-Run detect:
+This unpacks the latest release into `~/.local/share/yoco` and puts `yoco`
+in `~/.local/bin`; it carries every library it needs. If `~/.local/bin` is not
+on your `PATH`, the installer prints the line that adds it. To uninstall,
+delete those two paths. Or download `yoco-<version>-linux-x86_64.tar.gz` from
+the [releases](https://github.com/chiwei085/YOLO-CPP/releases) and unpack it
+anywhere.
+
+### The library
+
+In a project built with [mcpp](https://github.com/mcpp-community/mcpp), add
+it to `mcpp.toml`:
+
+```toml
+[dependencies]
+yolo_cpp = { git = "https://github.com/chiwei085/YOLO-CPP.git", tag = "v0.2.0" }
+```
+
+In a project built with CMake, download
+`yolo_cpp-sdk-<version>-linux-x86_64.tar.gz` from the releases (headers,
+`libyolo_cpp.a`, ONNX Runtime, CMake and pkg-config files) and point CMake at
+it:
+
+```cmake
+find_package(yolo_cpp REQUIRED)   # -DCMAKE_PREFIX_PATH=/path/to/yolo_cpp-sdk-...
+target_link_libraries(app PRIVATE yolo_cpp::yolo_cpp)
+```
+
+Without CMake, use `pkg-config --cflags --libs yolo_cpp` with
+`PKG_CONFIG_PATH` set to the SDK's `lib/pkgconfig`. The library needs C++20;
+the SDK is built with GCC 16 and checked with GCC 13.
+
+[`examples/consumer`](examples/consumer) is a complete project with both an
+`mcpp.toml` and a `CMakeLists.txt`.
+
+### From source
+
+Install mcpp (`xlings install mcpp -y`); it fetches the toolchain (GCC 16) and
+the dependencies declared in [`mcpp.toml`](mcpp.toml). `mcpp build` builds the
+library, the `yoco` command, the examples and the tools; `mcpp run yoco --
+<arguments>` runs the command from the checkout.
+
+## Get a Model
+
+Models are Ultralytics ONNX exports. Export one with the Ultralytics Python
+command-line tool:
 
 ```bash
-./build/dev/examples/detect_image /path/to/model.onnx /path/to/image.ppm
+yolo export model=your_weights.pt format=onnx
 ```
 
-Run classify:
+Class names and the task are read from the exported file.
+
+## Quick Start: Command Line
 
 ```bash
-./build/dev/examples/classify_image /path/to/model.onnx /path/to/image.ppm
+yoco predict /path/to/model.onnx /path/to/image.jpg --save output.jpg
 ```
 
-If your input starts as `jpg` / `png`, convert it first:
+Output for `yolov8n.onnx` on `examples/assets/detect_demo.jpg`:
 
-```bash
-magick input.jpg output.ppm
+```text
+examples/assets/detect_demo.jpg:
+  dog 0.932301 box=(130.55, 218.268, 177.96, 322.101)
+  bicycle 0.896984 box=(131.968, 134.547, 436.193, 285.017)
+  car 0.617237 box=(467.003, 75.9704, 225.617, 95.6761)
+  truck 0.473041 box=(467.22, 75.2828, 225.853, 96.6499)
+  saved: output.jpg
 ```
 
-### OpenCV Visualization Route
+Boxes are `x, y, width, height` in pixels of the original image. The same
+command serves detect, classify, segment, pose and obb models. Images may be
+JPEG, PNG, BMP or PPM.
 
-This route is intentionally a local demo path, not part of the core library
-baseline. The core `yolo_cpp` target stays renderer-agnostic; OpenCV is only
-used by these example executables.
+| Option | Meaning |
+| --- | --- |
+| `--save <path>` | write the annotated image (`.jpg` / `.png`); with several input images, a directory |
+| `--conf <0..1>` | confidence threshold (default `0.25`) |
+| `--iou <0..1>` | NMS IoU threshold (default `0.45`) |
+| `--font <file.ttf>` | TrueType font for labels: antialiased, any language |
+| `--line-width <n>` | box line width in pixels |
+| `--no-labels`, `--no-conf` | hide labels, or only their scores |
 
-Install OpenCV for your machine first. On Debian/Ubuntu that usually means:
+`yoco info /path/to/model.onnx` shows a model's task, input size and class
+names; `yoco predict --help` lists every option.
 
-```bash
-sudo apt install libopencv-dev
+## Quick Start: C++ API
+
+The same thing from your own code: create a pipeline once, run it on images,
+read the structured result.
+
+```cpp
+#include <iostream>
+
+#include <yolo/facade.hpp>
+#include <yolo/visualize.hpp>
+
+int main() {
+    // Loading the model is the expensive part: create the pipeline once.
+    auto pipeline = yolo::create_pipeline(
+        yolo::ModelSpec{.path = "/path/to/model.onnx"});
+    auto image = yolo::load_image("/path/to/image.jpg");  // JPEG, PNG, BMP, PPM
+    if (!pipeline.ok() || !image.ok()) {
+        std::cerr << (pipeline.ok() ? image.error : pipeline.error).message
+                  << '\n';
+        return 1;
+    }
+
+    // detect() for a detection model; classify(), segment(), estimate_pose()
+    // and detect_obb() for the others, or run() for whatever the model is.
+    const yolo::DetectionResult result =
+        (*pipeline.value)->detect(image.value->view());
+    if (!result.ok()) {
+        std::cerr << result.error.message << '\n';
+        return 1;
+    }
+
+    for (const yolo::Detection& detection : result.detections) {
+        std::cout << detection.label.value_or("?") << ' ' << detection.score
+                  << " at " << detection.bbox.x << ", " << detection.bbox.y
+                  << '\n';
+    }
+
+    // Optional: draw the result and save it.
+    yolo::draw(*image.value, result);
+    yolo::save_image(*image.value, "output.jpg");
+}
 ```
 
-Configure and build:
+Errors are returned, not thrown: every result carries an `error`, and `ok()`
+says whether it is usable. An image you already hold in memory (an OpenCV
+frame, a camera buffer) is passed as a `yolo::ImageView` without copying.
 
-```bash
-cmake --preset dev-opencv --fresh
-cmake --build --preset build-opencv
-```
+- [Get Started](docs/get_started.md): the tutorial, with options, the other
+  tasks and in-memory images
+- [API overview](docs/api_overview.md): every public type, threading and
+  validation rules
+- [`examples/`](examples/README.md): small complete programs
 
-This preset is set up as a `Release` example route so the visualization path
-matches the kind of build you would normally demo or screenshot.
+## Visualization
 
-If CMake cannot locate OpenCV automatically on your system, pass an explicit
-package config path when configuring, for example:
+`yoco predict --save` and `yolo::draw` produce the same picture. It follows
+Ultralytics' `Results.plot()` (palettes, sizes, label placement), and
+`yolo::DrawOptions` has the same options: line width, font size, what to
+show, coloring by class or by instance. With a TrueType font (`--font`,
+`DrawOptions::font`) text is antialiased and may be in any language; without
+one a built-in bitmap font is used. No dependency beyond the library itself.
 
-```bash
-cmake --preset dev-opencv --fresh -DOpenCV_DIR=/path/to/opencv/lib/cmake/opencv4
-```
+Example outputs (`yolov8n`, `yolov8n-seg`, `yolov8n-pose`, confidence 0.5):
 
-Run detect with saved output:
+![Detect example](docs/images/examples/detect.jpg)
 
-```bash
-./build/dev-opencv/examples/detect_opencv_viz \
-  /path/to/yolov8n.onnx \
-  examples/assets/detect_demo.jpg \
-  build/dev-opencv/test1.detect.jpg
-```
+![Segmentation example](docs/images/examples/seg.jpg)
 
-Run pose with saved output:
-
-```bash
-./build/dev-opencv/examples/pose_opencv_viz \
-  /path/to/yolov8n-pose.onnx \
-  examples/assets/pose_demo.jpg \
-  build/dev-opencv/test2.pose.jpg
-```
-
-These examples load `jpg` / `png` directly and save annotated output images.
-
-Example outputs:
-
-![Detect OpenCV Example](docs/images/examples/detect_opencv_viz_test1.jpg)
-
-![Pose OpenCV Example](docs/images/examples/pose_opencv_viz_test2.jpg)
-
-The source layout and helper split for both routes is summarized in
-[`examples/README.md`](examples/README.md).
+![Pose example](docs/images/examples/pose.jpg)
 
 ## Build Notes
 
-### CPU
-
-Use the `dev` preset from the quick start above.
-
-### CUDA
-
-Configure:
-
-```bash
-cmake --preset dev-cuda
-```
-
-Build:
-
-```bash
-cmake --build build/cuda
-```
-
-### Library-Only
-
-```bash
-cmake --preset dev -DYOLO_CPP_BUILD_EXAMPLES=OFF
-cmake --build build/dev
-```
+Builds are CPU-only: the mcpp index carries the official ONNX Runtime CPU SDK.
+For an optimized build, add `--profile release`.
 
 ## Tests
 
-Testing is enabled by default with `BUILD_TESTING=ON`.
-
-Build and run:
+Build and run everything:
 
 ```bash
-cmake --preset dev --fresh
-cmake --build build/dev --target check
+mcpp test
 ```
 
-Or:
+Model-free layers only:
 
 ```bash
-ctest --test-dir build/dev --output-on-failure
+mcpp test unit component adapter
 ```
 
 Test layers:
@@ -170,8 +205,12 @@ Test layers:
 - `tests/integration`: model-backed pipeline tests
 - `tests/parity`: manual parity checks against Ultralytics Python
 
-`unit` / `component` / `adapter` tests are model-free. Integration tests are
-only added when the required ONNX assets exist under `tests/assets/models/`.
+Each directory is one test program compiled as a single translation unit: a new
+`test_*.cpp` must be added to that directory's `all.cpp` (CI checks this).
+
+`unit` / `component` / `adapter` tests are model-free. Integration tests load
+the ONNX assets under `tests/assets/models/` and skip when one cannot be
+loaded.
 
 More detail lives in [`tests/README.md`](tests/README.md).
 
@@ -179,8 +218,6 @@ More detail lives in [`tests/README.md`](tests/README.md).
 
 - parity checks are available through the Python tooling under
   [`tests/parity`](tests/parity)
-- integration tests are only added when the required ONNX assets exist under
-  `tests/assets/models/`
 - `pose` and `obb` include extra debug helpers for parity investigation
 
 Run parity manually with the project test environment:
@@ -210,3 +247,7 @@ uv run python tests/parity/run_obb_debug.py
 More detail lives in [`tests/parity/README.md`](tests/parity/README.md),
 [`tools/README.md`](tools/README.md), and
 [`docs/README.md`](docs/README.md).
+
+## License
+
+[MIT](LICENSE)

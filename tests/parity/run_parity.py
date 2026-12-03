@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 import tempfile
@@ -16,13 +15,14 @@ try:
         TASKS,
         default_build_dir,
         default_output_dir,
-        extract_json_payload,
+        encode_rle,
         manifest_path,
         missing_asset_message,
         ok_manifest_entry,
         parity_summary_path,
-        ppm_input_path,
+        run_json_tool,
         skipped_manifest_entry,
+        to_ppm,
         write_json,
     )
 except ModuleNotFoundError:
@@ -30,13 +30,14 @@ except ModuleNotFoundError:
         TASKS,
         default_build_dir,
         default_output_dir,
-        extract_json_payload,
+        encode_rle,
         manifest_path,
         missing_asset_message,
         ok_manifest_entry,
         parity_summary_path,
-        ppm_input_path,
+        run_json_tool,
         skipped_manifest_entry,
+        to_ppm,
         write_json,
     )
 
@@ -52,7 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--build-dir",
         default=str(default_build_dir()),
-        help="CMake build directory that contains yolo_cpp_parity_dump",
+        help="Build directory that contains yolo_cpp_parity_dump",
     )
     parser.add_argument(
         "--output-dir",
@@ -121,28 +122,8 @@ def bbox_from_xyxy(xyxy: list[float]) -> list[float]:
     return [xyxy[0], xyxy[1], xyxy[2] - xyxy[0], xyxy[3] - xyxy[1]]
 
 
-def encode_rle(mask_values: list[int]) -> list[int]:
-    if not mask_values:
-        return []
-
-    runs: list[int] = []
-    current = 0
-    count = 0
-    for value in mask_values:
-        if value == current:
-            count += 1
-            continue
-
-        runs.append(count)
-        current = value
-        count = 1
-
-    runs.append(count)
-    return runs
-
-
 def python_detect_summary(model, image_path: Path) -> dict[str, object]:
-    result = model.predict(str(image_path), verbose=False)[0]
+    result = model.predict(str(image_path), verbose=False, device="cpu")[0]
     detections: list[dict[str, object]] = []
     if result.boxes is not None:
         boxes_xyxy = result.boxes.xyxy.cpu().tolist()
@@ -160,7 +141,7 @@ def python_detect_summary(model, image_path: Path) -> dict[str, object]:
 
 
 def python_classify_summary(model, image_path: Path) -> dict[str, object]:
-    result = model.predict(str(image_path), verbose=False)[0]
+    result = model.predict(str(image_path), verbose=False, device="cpu")[0]
     probabilities = result.probs.data.cpu().tolist()
     ordered = sorted(
         enumerate(probabilities), key=lambda item: item[1], reverse=True
@@ -176,7 +157,7 @@ def python_classify_summary(model, image_path: Path) -> dict[str, object]:
 
 
 def python_seg_summary(np_module, model, image_path: Path) -> dict[str, object]:
-    result = model.predict(str(image_path), verbose=False, retina_masks=True)[0]
+    result = model.predict(str(image_path), verbose=False, retina_masks=True, device="cpu")[0]
     instances: list[dict[str, object]] = []
     if result.boxes is not None:
         boxes_xyxy = result.boxes.xyxy.cpu().tolist()
@@ -315,24 +296,7 @@ def cpp_summary(
     task: str, tool_path: Path, model_path: Path, image_paths: list[Path]
 ) -> dict[str, object]:
     command = [str(tool_path), task, str(model_path), *[str(path) for path in image_paths]]
-    completed = subprocess.run(
-        command,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return extract_json_payload(
-        completed.stdout, completed.stderr, "C++ parity tool"
-    )
-
-
-def build_ppm_inputs(image_module, image_paths: list[Path], scratch_dir: Path) -> list[Path]:
-    ppm_paths: list[Path] = []
-    for image_path in image_paths:
-        ppm_path = ppm_input_path(image_path, scratch_dir)
-        image_module.open(image_path).convert("RGB").save(ppm_path, format="PPM")
-        ppm_paths.append(ppm_path)
-    return ppm_paths
+    return run_json_tool(command, "C++ parity tool")
 
 
 def maybe_run_checks(root: Path) -> None:
@@ -359,7 +323,7 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        image_module, yolo_model = import_dependencies()
+        _, yolo_model = import_dependencies()
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -400,7 +364,7 @@ def main() -> int:
                 )
                 continue
 
-            ppm_paths = build_ppm_inputs(image_module, image_paths, scratch_dir)
+            ppm_paths = [to_ppm(path, scratch_dir) for path in image_paths]
             if task == "pose":
                 python_payload = {
                     "task": task,

@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   baseline:
     name: Baseline C++ Gate
@@ -12,38 +15,32 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
+          persist-credentials: false
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
-
-      - name: Bootstrap vcpkg
+      - name: Check every test file is part of its program
         run: |
-          if [ ! -d "$HOME/.local/share/vcpkg/.git" ]; then
-            git clone https://github.com/microsoft/vcpkg.git "$HOME/.local/share/vcpkg"
-          fi
-          "$HOME/.local/share/vcpkg/bootstrap-vcpkg.sh"
+          for f in tests/*/test_*.cpp; do
+            grep -qF "\"$(basename "$f")\"" "$(dirname "$f")/all.cpp" ||
+              { echo "$f is not included by $(dirname "$f")/all.cpp"; exit 1; }
+          done
 
-      - name: Configure
-        run: cmake --preset ci --fresh
+      - name: Run model-free tests
+        uses: mcpp-community/mcpp/.github/actions/project-test@11824df1e61b4e193c1e0d5a556e5c98bf942fd8 # main as of 2026-12-03
+        with:
+          args: unit component adapter
+          name: mcpp-test-store-baseline
 
-      - name: Build baseline targets
-        run: |
-          cmake --build build/ci --target yolo_cpp_tests
-          cmake --build build/ci --target yolo_cpp_parity_dump
+      - name: Build library, command, examples, and tools
+        run: mcpp build
 
-      - name: Run baseline tests
-        run: ctest --test-dir build/ci --output-on-failure -E "pipeline runs end-to-end"
+      - name: Build a project that depends on the library
+        run: mcpp build
+        working-directory: examples/consumer
+
+      - name: Build and check the release archives
+        run: tools/release/package.sh
 
   full-gate:
     name: Full Gate
@@ -52,45 +49,31 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
-
-      - name: Bootstrap vcpkg
-        run: |
-          if [ ! -d "$HOME/.local/share/vcpkg/.git" ]; then
-            git clone https://github.com/microsoft/vcpkg.git "$HOME/.local/share/vcpkg"
-          fi
-          "$HOME/.local/share/vcpkg/bootstrap-vcpkg.sh"
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: latest-known
+          require-checksums: true
 
       - name: Sync Python parity environment
-        run: uv sync --group test
+        run: uv sync --locked --group test
 
-      - name: Configure
-        run: cmake --preset ci-full --fresh
+      - name: Run all tests
+        uses: mcpp-community/mcpp/.github/actions/project-test@11824df1e61b4e193c1e0d5a556e5c98bf942fd8 # main as of 2026-12-03
+        with:
+          name: mcpp-test-store-full
 
-      - name: Build full-gate targets
-        run: |
-          cmake --build build/ci-full --target yolo_cpp_tests
-          cmake --build build/ci-full --target yolo_cpp_integration_tests
-          cmake --build build/ci-full --target yolo_cpp_parity_dump
-          cmake --build build/ci-full --target yolo_cpp_segmentation_debug_dump
-          cmake --build build/ci-full --target yolo_cpp_pose_debug_dump
-          cmake --build build/ci-full --target yolo_cpp_obb_debug_dump
-
-      - name: Run full ctest gate
-        run: ctest --test-dir build/ci-full --output-on-failure
+      - name: Build parity and debug tools
+        run: mcpp build
 
       - name: Run parity gate
-        run: uv run python tests/parity/run_parity.py --check --build-dir build/ci-full
+        run: uv run --locked python tests/parity/run_parity.py --check

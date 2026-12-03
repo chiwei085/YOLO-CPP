@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/detail/task_runtime_utils.hpp"
 
 namespace

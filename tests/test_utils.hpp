@@ -18,6 +18,18 @@
 namespace yolo::test
 {
 
+// Model assets, relative to the repo root, where `mcpp test` runs.
+inline constexpr const char* detect_model_path =
+    "tests/assets/models/yolov8n.onnx";
+inline constexpr const char* classify_model_path =
+    "tests/assets/models/yolov8n-cls.onnx";
+inline constexpr const char* segment_model_path =
+    "tests/assets/models/yolov8n-seg.onnx";
+inline constexpr const char* pose_model_path =
+    "tests/assets/models/yolov8n-pose.onnx";
+inline constexpr const char* obb_model_path =
+    "tests/assets/models/yolov8n-obb.onnx";
+
 struct OwnedImage
 {
     std::vector<std::byte> storage{};
@@ -84,22 +96,19 @@ inline OwnedImage make_bgr_image(Size2i size,
     return image;
 }
 
-inline OwnedImage make_rgb_image(Size2i size,
-                                 const std::vector<std::uint8_t>& pixels) {
-    OwnedImage image{};
-    image.size = size;
-    image.format = PixelFormat::rgb8;
-    image.stride_bytes = size.width * 3;
-    image.storage.resize(pixels.size());
-    std::memcpy(image.storage.data(), pixels.data(), pixels.size());
-    return image;
+// A record for an image that went through preprocessing unchanged.
+inline PreprocessRecord direct_record() {
+    return PreprocessRecord{
+        .source_size = {100, 100},
+        .target_size = {100, 100},
+        .resized_size = {100, 100},
+        .resize_scale = {1.0F, 1.0F},
+        .resize_mode = ResizeMode::direct,
+    };
 }
 
-inline ModelSpec make_model_spec(std::string path, TaskKind task) {
-    return ModelSpec{
-        .path = std::move(path),
-        .task = task,
-    };
+inline ModelSpec detect_model() {
+    return ModelSpec{.path = "unused.onnx", .task = TaskKind::detect};
 }
 
 }  // namespace yolo::test

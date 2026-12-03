@@ -10,51 +10,78 @@ YOLO-CPP has a small usage model:
 If you already have the library built or installed, this is the fastest way to
 start using it from your own C++ code.
 
-## Minimal Detect Example
+## Detect Objects in an Image
+
+This is [`examples/detect_image.cpp`](../examples/detect_image.cpp) in short.
+Run it on the bundled model and image to see real detections:
+
+```bash
+mcpp run detect_image -- tests/assets/models/yolov8n.onnx examples/assets/detect_demo.jpg
+```
 
 ```cpp
 #include <iostream>
-#include <vector>
 
-#include "yolo/core/image.hpp"
 #include "yolo/facade.hpp"
+#include "yolo/image_io.hpp"
 
 int main() {
-    auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
-        .path = "yolov8n.onnx",
-    });
-    if (!pipeline_result.ok()) {
-        yolo::throw_if_error(pipeline_result.error);
-    }
+    // 1. Create the pipeline once and reuse it: loading the model is the
+    //    expensive part. Options such as the confidence threshold go here.
+    yolo::PipelineOptions options{};
+    options.detection.confidence_threshold = 0.4F;
 
+    auto pipeline_result = yolo::create_pipeline(
+        yolo::ModelSpec{.path = "tests/assets/models/yolov8n.onnx"},
+        yolo::SessionOptions{}, options);
+    if (!pipeline_result.ok()) {
+        std::cerr << pipeline_result.error.message << '\n';
+        return 1;
+    }
     const auto& pipeline = *pipeline_result.value;
 
-    // Replace this with pixels from your own image loader.
-    const int width = 640;
-    const int height = 480;
-    std::vector<std::byte> pixels(static_cast<std::size_t>(width * height * 3));
-
-    yolo::ImageView image{
-        .bytes = pixels,
-        .size = yolo::Size2i{width, height},
-        .stride_bytes = width * 3,
-        .format = yolo::PixelFormat::rgb8,
-    };
-
-    const yolo::DetectionResult result = pipeline->detect(image);
-    if (!result.ok()) {
-        yolo::throw_if_error(result.error);
+    // 2. Read a JPEG, PNG, BMP or PPM file.
+    const auto image = yolo::load_image("examples/assets/detect_demo.jpg");
+    if (!image.ok()) {
+        std::cerr << image.error.message << '\n';
+        return 1;
     }
 
+    // 3. Run. Call detect() again for every further image.
+    const yolo::DetectionResult result = pipeline->detect(image.value->view());
+    if (!result.ok()) {
+        std::cerr << result.error.message << '\n';
+        return 1;
+    }
+
+    // 4. Read the results.
     for (const auto& detection : result.detections) {
-        std::cout << "class=" << detection.class_id
-                  << " score=" << detection.score
-                  << " bbox=(" << detection.bbox.x << ", " << detection.bbox.y
-                  << ", " << detection.bbox.width << ", "
-                  << detection.bbox.height << ")\n";
+        std::cout << detection.label.value_or("class " +
+                                              std::to_string(detection.class_id))
+                  << " score=" << detection.score << " box=(" << detection.bbox.x
+                  << ", " << detection.bbox.y << ", " << detection.bbox.width
+                  << ", " << detection.bbox.height << ")\n";
     }
 }
 ```
+
+What the results mean:
+
+- `bbox` is `x, y, width, height` in pixels of the **original image**, with
+  `x, y` the top-left corner. Letterboxing is already undone.
+- `label` is the class name stored in the model file by the Ultralytics export,
+  so a custom-trained model shows its own names. Set `ModelSpec::labels` to
+  override them; without either, only `class_id` is available.
+- Lower `confidence_threshold` to see more, weaker detections; raise it to keep
+  only the confident ones. Thresholds must lie in `[0, 1]`.
+
+## Which Factory to Use
+
+Use `yolo::create_pipeline`. It reports a model that is missing or unsupported
+immediately, as the error of its `Result`, and it picks the task from the model
+file. The task-specific factories (`create_detector` and the like) return an
+object even when loading failed and report that error from the first `run()`;
+they exist for code that wants a single-task interface.
 
 ## Other Task Entry Points
 
@@ -75,18 +102,21 @@ These all follow the same general pattern:
 
 ## Image Input
 
-The core library works with `yolo::ImageView`.
+`yolo::load_image` covers files. For frames you already hold in memory (a
+camera SDK, OpenCV, shared memory) build a `yolo::ImageView` over them; nothing
+is copied:
 
-That means you can keep your own image loading stack and only bridge the final
-pixel buffer into:
+```cpp
+yolo::ImageView view{
+    .bytes = {pixels, height * stride},   // std::span<const std::byte>
+    .size = {width, height},
+    .stride_bytes = stride,               // bytes per row, padding included
+    .format = yolo::PixelFormat::bgr8,    // what OpenCV's cv::Mat holds
+};
+```
 
-- pixel bytes
-- image size
-- row stride
-- pixel format
-
-If you already use OpenCV or another image library, the normal approach is to
-load images there and then build a `yolo::ImageView` over that memory.
+The view does not own the pixels: they must stay valid, and unchanged, until
+the call returns. A buffer smaller than the size and stride declare is rejected.
 
 ## Next Steps
 

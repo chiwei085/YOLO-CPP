@@ -76,7 +76,8 @@ Result<AdapterBindingSpec> build_detection_binding(
             static_cast<std::size_t>(*output.shape.dims[1].value);
         const std::size_t second =
             static_cast<std::size_t>(*output.shape.dims[2].value);
-        const std::size_t minimum_width = 6;
+        // Four box values and at least one class.
+        const std::size_t minimum_width = 5;
 
         if (second >= minimum_width &&
             (first < minimum_width || first >= second)) {

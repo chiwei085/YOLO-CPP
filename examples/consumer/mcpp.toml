@@ -1,0 +1,18 @@
+# A separate project that uses yolo_cpp as a dependency. In your own project,
+# replace the path with the repository:
+#
+#   yolo_cpp = { git = "https://github.com/chiwei085/YOLO-CPP.git", tag = "v0.2.0" }
+[package]
+name     = "yolo_consumer"
+version  = "0.1.0"
+standard = "c++20"
+
+[toolchain]
+default = "gcc@16.1.0"
+
+[dependencies]
+yolo_cpp = { path = "../.." }
+
+[targets.yolo_consumer]
+kind = "bin"
+main = "src/main.cpp"

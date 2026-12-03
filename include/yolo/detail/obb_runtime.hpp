@@ -42,8 +42,4 @@ struct ObbDecodeSpec
     std::vector<ObbCandidate> candidates, const PreprocessRecord& record,
     const ObbOptions& options, const ModelSpec& spec);
 
-[[nodiscard]] std::unique_ptr<OrientedDetector> create_obb_detector_with_engine(
-    adapters::ultralytics::AdapterBindingSpec binding, SessionOptions session,
-    ObbOptions options, std::shared_ptr<RuntimeEngine> engine);
-
 }  // namespace yolo::detail

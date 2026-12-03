@@ -1,22 +1,24 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <vector>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
 namespace
 {
 
 std::unique_ptr<yolo::Pipeline> require_segment_pipeline() {
-    auto pipeline_result = yolo::create_pipeline(
-        yolo::ModelSpec{
-            .path = YOLO_CPP_TEST_SEGMENT_MODEL,
-            .task = yolo::TaskKind::seg,
-        });
-    if (!pipeline_result.ok()) {
-        SKIP(pipeline_result.error.message);
+    auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
+        .path = yolo::test::segment_model_path,
+        .task = yolo::TaskKind::seg,
+    });
+    // Only a missing asset skips; a model that fails to load is a failure.
+    if (!std::filesystem::exists(yolo::test::segment_model_path)) {
+        SKIP("model asset is missing");
     }
+    REQUIRE(pipeline_result.ok());
 
     return std::move(*pipeline_result.value);
 }

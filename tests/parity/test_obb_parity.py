@@ -1,16 +1,9 @@
 from __future__ import annotations
 
-import math
 import unittest
 
 from tests.parity._parity_utils import load_pair, parity_skip
-from tests.parity._shared import parity_tolerances
-
-
-def max_abs_diff(lhs: list[float], rhs: list[float]) -> float:
-    if len(lhs) != len(rhs):
-        return math.inf
-    return max((abs(left - right) for left, right in zip(lhs, rhs)), default=0.0)
+from tests.parity._shared import max_abs_diff, parity_tolerances
 
 
 class ObbParityTest(unittest.TestCase):

@@ -1,8 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <vector>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/facade.hpp"
 
 namespace
@@ -10,12 +11,14 @@ namespace
 
 std::unique_ptr<yolo::Pipeline> require_pose_pipeline() {
     auto pipeline_result = yolo::create_pipeline(yolo::ModelSpec{
-        .path = YOLO_CPP_TEST_POSE_MODEL,
+        .path = yolo::test::pose_model_path,
         .task = yolo::TaskKind::pose,
     });
-    if (!pipeline_result.ok()) {
-        SKIP(pipeline_result.error.message);
+    // Only a missing asset skips; a model that fails to load is a failure.
+    if (!std::filesystem::exists(yolo::test::pose_model_path)) {
+        SKIP("model asset is missing");
     }
+    REQUIRE(pipeline_result.ok());
 
     return std::move(*pipeline_result.value);
 }

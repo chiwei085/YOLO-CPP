@@ -1,7 +1,6 @@
-build/
+target/
+compile_commands.json
 .cache/
-vcpkg_installed/
-CMakeUserPresets.json
 tests/__pycache__/
 tests/parity/__pycache__/
 tests/assets/baselines/
@@ -9,3 +8,4 @@ tests/assets/baselines/
 *.zip
 # YOLO model weight
 *.pt
+dist/

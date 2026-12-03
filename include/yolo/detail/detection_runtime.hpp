@@ -16,12 +16,7 @@ struct DetectionCandidate
     ClassId class_id{0};
 };
 
-enum class DetectionLayout
-{
-    xywh_class_scores_last,
-    xywh_class_scores_first,
-    xyxy_score_class,
-};
+using DetectionLayout = adapters::ultralytics::DetectionHeadLayout;
 
 struct DetectionDecodeSpec
 {

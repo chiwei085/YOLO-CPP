@@ -1,13 +1,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "test_utils.hpp"
+#include "../test_utils.hpp"
 #include "yolo/detail/pose_runtime.hpp"
 
 namespace
 {
 
-yolo::adapters::ultralytics::AdapterBindingSpec make_binding() {
+yolo::adapters::ultralytics::AdapterBindingSpec make_pose_binding() {
     yolo::adapters::ultralytics::AdapterBindingSpec binding{};
     binding.model = yolo::ModelSpec{
         .path = "unused.onnx",
@@ -42,7 +42,7 @@ yolo::adapters::ultralytics::AdapterBindingSpec make_binding() {
 TEST_CASE("pose decode contract uses binding metadata and keypoint layout",
           "[component][pose]") {
     const auto spec_result =
-        yolo::detail::pose_decode_spec_from_binding(make_binding());
+        yolo::detail::pose_decode_spec_from_binding(make_pose_binding());
     REQUIRE(spec_result.ok());
     CHECK(spec_result.value->output_index == 0);
     CHECK(spec_result.value->proposal_count == 2);

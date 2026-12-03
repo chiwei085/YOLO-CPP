@@ -74,11 +74,6 @@ namespace yolo::detail
     return std::nullopt;
 }
 
-[[nodiscard]] inline bool expects_rgb_input(const TensorInfo& input) {
-    const std::optional<std::size_t> channels = infer_input_channels(input);
-    return channels.has_value() && *channels >= 3;
-}
-
 [[nodiscard]] inline std::string lowercase_copy(std::string_view value) {
     std::string lowered{value};
     std::transform(

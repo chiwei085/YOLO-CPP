@@ -43,7 +43,7 @@ Acceptance rule:
 Runner flow:
 
 1. Build the JSON dump tool:
-   `cmake --build build/dev --target yolo_cpp_parity_dump`
+   `mcpp build` (produces `yolo_cpp_parity_dump`)
 2. Generate Python and C++ summaries:
    `uv run python tests/parity/run_parity.py --check`
 3. Inspect `tests/assets/baselines/parity/manifest.json` plus the generated
@@ -68,7 +68,7 @@ Output layout:
 Segmentation staged debug dump:
 
 1. Build the debug tool:
-   `cmake --build build/dev --target yolo_cpp_segmentation_debug_dump`
+   `mcpp build` (produces `yolo_cpp_segmentation_debug_dump`)
 2. Generate Python/C++ staged dumps and a first-fail summary:
    `uv run python tests/parity/run_segmentation_debug.py`
 3. Inspect:
@@ -79,7 +79,7 @@ Segmentation staged debug dump:
 Pose staged debug dump:
 
 1. Build the debug tool:
-   `cmake --build build/dev --target yolo_cpp_pose_debug_dump`
+   `mcpp build` (produces `yolo_cpp_pose_debug_dump`)
 2. Generate Python/C++ staged dumps and a first-fail summary:
    `uv run python tests/parity/run_pose_debug.py`
 3. Inspect:
@@ -90,7 +90,7 @@ Pose staged debug dump:
 OBB staged debug dump:
 
 1. Build the debug tool:
-   `cmake --build build/dev --target yolo_cpp_obb_debug_dump`
+   `mcpp build` (produces `yolo_cpp_obb_debug_dump`)
 2. Generate Python/C++ staged dumps and a first-fail summary:
    `uv run python tests/parity/run_obb_debug.py`
 3. Inspect:
@@ -102,5 +102,5 @@ Notes:
 
 - The runner converts JPG test images to temporary PPM inputs for the C++ tool.
 - Tolerances are intentionally loose enough to absorb exporter and ORT minor-version drift.
-- Missing models or missing Python dependencies are reported as explicit skips instead of affecting regular `ctest`.
+- Missing models or missing Python dependencies are reported as explicit skips instead of affecting regular `mcpp test`.
 - `uv run ...` is the supported entrypoint for parity tooling in this repo.

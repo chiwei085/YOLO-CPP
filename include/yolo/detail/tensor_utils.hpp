@@ -34,6 +34,9 @@ using RawOutputTensors = std::vector<RawTensor>;
 [[nodiscard]] std::size_t tensor_element_size(TensorDataType data_type);
 [[nodiscard]] std::optional<std::size_t> dense_byte_count(
     const TensorInfo& info);
+// The tensor's values read in place; valid while the tensor lives.
+[[nodiscard]] Result<std::span<const float>> float_tensor_view(
+    const RawTensor& tensor, std::string_view component);
 [[nodiscard]] Result<std::vector<float>> copy_float_tensor_data(
     const RawTensor& tensor, std::string_view component);
 [[nodiscard]] std::string format_shape(const TensorShape& shape);

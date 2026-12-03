@@ -11,61 +11,20 @@
 #include <string_view>
 #include <vector>
 
-#include "ppm_loader/image_ppm.hpp"
+#include "../support/json_dump.hpp"
 #include "support/cli.hpp"
 #include "yolo/facade.hpp"
+#include "yolo/image_io.hpp"
 
 namespace
 {
 
-std::string escape_json(std::string_view value) {
-    std::string escaped{};
-    escaped.reserve(value.size() + 8);
-    for (const char ch : value) {
-        switch (ch) {
-            case '\\':
-                escaped += "\\\\";
-                break;
-            case '"':
-                escaped += "\\\"";
-                break;
-            case '\n':
-                escaped += "\\n";
-                break;
-            default:
-                escaped.push_back(ch);
-                break;
-        }
-    }
-
-    return escaped;
-}
+using tools::encode_rle;
+using tools::escape_json;
 
 void write_bbox(std::ostream& stream, const yolo::RectF& bbox) {
     stream << '[' << bbox.x << ',' << bbox.y << ',' << bbox.width << ','
            << bbox.height << ']';
-}
-
-std::vector<std::size_t> encode_rle(const std::vector<std::uint8_t>& mask) {
-    std::vector<std::size_t> runs{};
-    if (mask.empty()) {
-        return runs;
-    }
-
-    std::uint8_t current = 0;
-    std::size_t count = 0;
-    for (const std::uint8_t value : mask) {
-        if (value == current) {
-            ++count;
-            continue;
-        }
-
-        runs.push_back(count);
-        current = value;
-        count = 1;
-    }
-    runs.push_back(count);
-    return runs;
 }
 
 std::optional<yolo::TaskKind> parse_task(std::string_view value) {
@@ -244,13 +203,14 @@ int main(int argc, char** argv) {
     const std::unique_ptr<yolo::Pipeline>& pipeline = *pipeline_result.value;
 
     std::ostringstream json{};
+    json.precision(9);  // enough to round-trip a float
     json << "{\"task\":\"" << escape_json(argv[1]) << "\",\"images\":[";
     for (int index = 3; index < argc; ++index) {
         if (index > 3) {
             json << ',';
         }
 
-        auto image_result = examples::load_ppm_image(argv[index]);
+        auto image_result = yolo::load_image(argv[index]);
         if (!image_result.ok()) {
             return examples::print_error(image_result.error);
         }

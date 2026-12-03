@@ -6,11 +6,9 @@
 namespace yolo::detail
 {
 
-RuntimeEngine::RuntimeEngine(ModelSpec spec, SessionOptions session_options,
+RuntimeEngine::RuntimeEngine(ModelSpec spec,
                              std::unique_ptr<OnnxSession> session)
-    : spec_(std::move(spec)),
-      session_options_(std::move(session_options)),
-      session_(std::move(session)) {}
+    : spec_(std::move(spec)), session_(std::move(session)) {}
 
 Result<std::unique_ptr<RuntimeEngine>> RuntimeEngine::create(
     ModelSpec spec, SessionOptions session_options) {
@@ -21,9 +19,8 @@ Result<std::unique_ptr<RuntimeEngine>> RuntimeEngine::create(
     }
 
     return Result<std::unique_ptr<RuntimeEngine>>{
-        .value = std::unique_ptr<RuntimeEngine>(
-            new RuntimeEngine(std::move(spec), std::move(session_options),
-                              std::move(*session_result.value))),
+        .value = std::unique_ptr<RuntimeEngine>(new RuntimeEngine(
+            std::move(spec), std::move(*session_result.value))),
         .error = {},
     };
 }

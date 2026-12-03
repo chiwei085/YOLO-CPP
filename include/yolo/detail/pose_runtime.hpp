@@ -36,15 +36,13 @@ struct PoseDecodeSpec
 [[nodiscard]] Result<PoseDecodeSpec> pose_decode_spec_from_binding(
     const adapters::ultralytics::AdapterBindingSpec& binding);
 
+// Proposals scoring below `min_score` are dropped without being decoded.
 [[nodiscard]] Result<std::vector<PoseCandidate>> decode_poses(
-    const RawOutputTensors& outputs, const PoseDecodeSpec& spec);
+    const RawOutputTensors& outputs, const PoseDecodeSpec& spec,
+    float min_score = std::numeric_limits<float>::lowest());
 
 [[nodiscard]] std::vector<PoseDetection> postprocess_poses(
     std::vector<PoseCandidate> candidates, const PreprocessRecord& record,
     const PoseOptions& options, const ModelSpec& spec);
-
-[[nodiscard]] std::unique_ptr<PoseEstimator> create_pose_estimator_with_engine(
-    adapters::ultralytics::AdapterBindingSpec binding, SessionOptions session,
-    PoseOptions options, std::shared_ptr<RuntimeEngine> engine);
 
 }  // namespace yolo::detail

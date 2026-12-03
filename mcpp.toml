@@ -1,0 +1,76 @@
+[package]
+name        = "yolo_cpp"
+version     = "0.2.0"
+standard    = "c++20"
+description = "YOLO inference pipelines on ONNX Runtime"
+
+[toolchain]
+default = "gcc@16.1.0"
+
+[dependencies]
+compat.CLI11       = { version = "2.7.2", visibility = "private" }   # the yoco command only
+compat.onnxruntime = { version = "1.25.1", visibility = "private" }
+
+[dev-dependencies]
+compat.catch2 = { version = "3.15.2", features = ["main"] }
+
+[build]
+include_dirs         = ["include", "examples"]
+private_include_dirs = ["examples"]
+compile_commands     = "compile_commands.json"
+
+[test]
+# tests/unit, component, adapter, integration: one program each, compiled as
+# one translation unit (all.cpp includes the directory's test_*.cpp).
+discover = ["tests/*/all.cpp"]
+programs = "directory"
+
+[targets.yolo_cpp]
+kind = "lib"
+
+# The command-line program
+[targets.yoco]
+kind = "bin"
+main = "cli/yoco.cpp"
+
+# Examples
+[targets.detect_image]
+kind = "bin"
+main = "examples/detect_image.cpp"
+
+[targets.classify_image]
+kind = "bin"
+main = "examples/classify_image.cpp"
+
+# Tools
+[targets.yolo_cpp_parity_dump]
+kind = "bin"
+main = "tools/parity/yolo_cpp_parity_dump.cpp"
+
+[targets.yolo_cpp_segmentation_debug_dump]
+kind = "bin"
+main = "tools/debug/yolo_cpp_segmentation_debug_dump.cpp"
+
+[targets.yolo_cpp_pose_debug_dump]
+kind = "bin"
+main = "tools/debug/yolo_cpp_pose_debug_dump.cpp"
+
+[targets.yolo_cpp_obb_debug_dump]
+kind = "bin"
+main = "tools/debug/yolo_cpp_obb_debug_dump.cpp"
+
+[targets.onnx_session_probe]
+kind = "bin"
+main = "tools/dev/onnx_session_probe.cpp"
+
+[targets.ort_session_probe]
+kind = "bin"
+main = "tools/dev/ort_session_probe.cpp"
+
+[targets.visualize_image]
+kind = "bin"
+main = "examples/visualize_image.cpp"
+
+[targets.yolo_cpp_bench]
+kind = "bin"
+main = "tools/bench/yolo_cpp_bench.cpp"

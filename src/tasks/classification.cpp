@@ -1,8 +1,8 @@
 #include "yolo/tasks/classification.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,6 +13,7 @@
 #include "yolo/detail/classification_runtime.hpp"
 #include "yolo/detail/engine.hpp"
 #include "yolo/detail/image_preprocess.hpp"
+#include "yolo/detail/task_runtime.hpp"
 #include "yolo/detail/task_runtime_utils.hpp"
 
 namespace yolo
@@ -45,15 +46,6 @@ void softmax_in_place(std::vector<float>& values) {
     }
 }
 
-std::optional<std::string> label_for(const ModelSpec& spec, ClassId class_id) {
-    const std::size_t index = static_cast<std::size_t>(class_id);
-    if (index < spec.labels.size()) {
-        return spec.labels[index];
-    }
-
-    return std::nullopt;
-}
-
 InferenceMetadata make_metadata(const detail::RuntimeEngine& engine,
                                 const detail::PreprocessedImage& preprocessed,
                                 const SessionOptions& session,
@@ -72,125 +64,50 @@ InferenceMetadata make_metadata(const detail::RuntimeEngine& engine,
         ClassificationScoreSemantics::probabilities, source_semantics);
 }
 
-class RuntimeClassifier final : public Classifier
+struct ClassificationTraits
 {
-public:
-    RuntimeClassifier(AdapterBindingSpec binding, SessionOptions session,
-                      ClassificationOptions options,
-                      std::shared_ptr<detail::RuntimeEngine> engine)
-        : binding_(std::move(binding)),
-          spec_(binding_.model),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          engine_(std::move(engine)) {
-        if (!engine_) {
-            init_error_ = make_error(
-                ErrorCode::invalid_state,
-                "Classification runtime requires a valid shared engine.",
-                ErrorContext{.component = std::string{"classification"}});
-            return;
-        }
+    using Interface = Classifier;
+    using Output = ClassificationResult;
+    using Options = ClassificationOptions;
+    using DecodeSpec = detail::ClassificationDecodeSpec;
 
-        auto decode_spec_result =
-            detail::classification_decode_spec_from_binding(binding_);
-        if (!decode_spec_result.ok()) {
-            init_error_ = std::move(decode_spec_result.error);
-            return;
-        }
+    static constexpr TaskKind task = TaskKind::classify;
+    static constexpr std::string_view component = "classification";
+    static constexpr std::string_view display_name = "Classification";
 
-        decode_spec_ = *decode_spec_result.value;
+    static Result<DecodeSpec> decode_spec(const AdapterBindingSpec& binding) {
+        return detail::classification_decode_spec_from_binding(binding);
     }
 
-    RuntimeClassifier(ModelSpec spec, SessionOptions session,
-                      ClassificationOptions options, Error init_error)
-        : spec_(std::move(spec)),
-          session_(std::move(session)),
-          options_(std::move(options)),
-          init_error_(std::move(init_error)) {}
-
-    const ModelSpec& model() const noexcept override { return spec_; }
-
-    ClassificationResult run(const ImageView& image) const override {
-        if (!init_error_.ok()) {
-            return ClassificationResult{
-                .classes = {},
-                .scores = {},
-                .metadata = InferenceMetadata{.task = TaskKind::classify},
-                .error = init_error_,
-            };
-        }
-
-        auto input_info_result =
-            detail::select_primary_input(*engine_, "classification");
-        if (!input_info_result.ok()) {
-            return ClassificationResult{
-                .classes = {},
-                .scores = {},
-                .metadata = InferenceMetadata{.task = TaskKind::classify},
-                .error = input_info_result.error,
-            };
-        }
-
-        auto preprocess_result = detail::preprocess_image(
-            image, binding_.preprocess, input_info_result.value->name);
-        if (!preprocess_result.ok()) {
-            return ClassificationResult{
-                .classes = {},
-                .scores = {},
-                .metadata = InferenceMetadata{.task = TaskKind::classify},
-                .error = preprocess_result.error,
-            };
-        }
-
-        detail::RawInputTensor input{
-            .info = preprocess_result.value->tensor.info,
-            .bytes = preprocess_result.value->tensor.bytes(),
-        };
-        auto outputs_result = engine_->run(input);
-        if (!outputs_result.ok()) {
-            return ClassificationResult{
-                .classes = {},
-                .scores = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_,
-                                  decode_spec_),
-                .error = outputs_result.error,
-            };
-        }
-
-        auto decoded_scores_result =
-            detail::decode_classification_scores(*outputs_result.value, decode_spec_);
-        if (!decoded_scores_result.ok()) {
-            return ClassificationResult{
-                .classes = {},
-                .scores = {},
-                .metadata =
-                    make_metadata(*engine_, *preprocess_result.value, session_,
-                                  decode_spec_),
-                .error = decoded_scores_result.error,
-            };
-        }
-
-        return ClassificationResult{
-            .classes = detail::postprocess_classification(
-                *decoded_scores_result.value, options_, spec_),
-            .scores = *decoded_scores_result.value,
-            .metadata =
-                make_metadata(*engine_, *preprocess_result.value, session_,
-                              decode_spec_),
-            .error = {},
-        };
+    static Result<AdapterBindingSpec> probe(
+        const ModelSpec& spec, const detail::SessionDescription& model) {
+        return adapters::ultralytics::probe_classification(spec, model.inputs,
+                                                           model.outputs);
     }
 
-private:
-    AdapterBindingSpec binding_{};
-    ModelSpec spec_;
-    SessionOptions session_;
-    ClassificationOptions options_;
-    std::shared_ptr<detail::RuntimeEngine> engine_{};
-    detail::ClassificationDecodeSpec decode_spec_{};
-    Error init_error_{};
+    static InferenceMetadata metadata(
+        const detail::RuntimeEngine& engine,
+        const detail::PreprocessedImage& preprocessed,
+        const SessionOptions& session, const DecodeSpec& decode_spec) {
+        return make_metadata(engine, preprocessed, session, decode_spec);
+    }
+
+    static Output finish(const detail::RawOutputTensors& outputs,
+                         const DecodeSpec& decode_spec, const PreprocessRecord&,
+                         const Options& options, const ModelSpec& model) {
+        auto scores =
+            detail::decode_classification_scores(outputs, decode_spec);
+        if (!scores.ok()) {
+            return {.error = std::move(scores.error)};
+        }
+
+        return {.classes = detail::postprocess_classification(*scores.value,
+                                                              options, model),
+                .scores = std::move(*scores.value)};
+    }
 };
+
+using RuntimeClassifier = detail::TaskRuntime<ClassificationTraits>;
 
 }  // namespace
 
@@ -252,7 +169,7 @@ Result<std::vector<float>> decode_classification_scores(
                 })};
     }
 
-    const auto values_result = detail::copy_float_tensor_data(
+    const auto values_result = detail::float_tensor_view(
         outputs[decode_spec.output_index], "classification_decoder");
     if (!values_result.ok()) {
         return {.error = values_result.error};
@@ -275,12 +192,21 @@ Result<std::vector<float>> decode_classification_scores(
     std::vector<float> scores(values_result.value->begin(),
                               values_result.value->begin() +
                                   decode_spec.class_count);
-    if (decode_spec.score_kind == ClassificationScoreKind::logits) {
-        softmax_in_place(scores);
+    // Ultralytics classification exports end in a softmax, so an output whose
+    // name says nothing is checked: values that already form a distribution
+    // are left alone, anything else is treated as logits.
+    bool normalized =
+        decode_spec.score_kind == ClassificationScoreKind::probabilities;
+    if (decode_spec.score_kind == ClassificationScoreKind::unknown) {
+        float sum = 0.0F;
+        normalized = true;
+        for (const float score : scores) {
+            normalized = normalized && score >= 0.0F && score <= 1.0F;
+            sum += score;
+        }
+        normalized = normalized && std::abs(sum - 1.0F) < 1e-3F;
     }
-    else if (decode_spec.score_kind == ClassificationScoreKind::unknown) {
-        // Keep the public API stable by exposing probabilities even when the
-        // adapter cannot prove whether the source tensor was already normalized.
+    if (!normalized) {
         softmax_in_place(scores);
     }
 
@@ -321,27 +247,8 @@ std::vector<Classification> postprocess_classification(
 std::unique_ptr<Classifier> create_classifier(ModelSpec spec,
                                               SessionOptions session,
                                               ClassificationOptions options) {
-    spec.task = TaskKind::classify;
-    auto binding_result =
-        adapters::ultralytics::probe_classification_model(spec, session);
-    if (!binding_result.ok()) {
-        return std::make_unique<RuntimeClassifier>(
-            std::move(spec), std::move(session), std::move(options),
-            std::move(binding_result.error));
-    }
-
-    auto engine_result =
-        detail::RuntimeEngine::create(binding_result.value->model, session);
-    if (!engine_result.ok()) {
-        return std::make_unique<RuntimeClassifier>(
-            binding_result.value->model, std::move(session), std::move(options),
-            std::move(engine_result.error));
-    }
-
-    return std::make_unique<RuntimeClassifier>(
-        std::move(*binding_result.value), std::move(session),
-        std::move(options),
-        std::shared_ptr<detail::RuntimeEngine>(std::move(*engine_result.value)));
+    return RuntimeClassifier::create(std::move(spec), std::move(session),
+                                     std::move(options));
 }
 
 namespace detail
@@ -351,11 +258,9 @@ std::unique_ptr<Classifier> create_classifier_with_engine(
     AdapterBindingSpec binding, SessionOptions session,
     ClassificationOptions options,
     std::shared_ptr<RuntimeEngine> engine) {
-    binding.model.task = TaskKind::classify;
-    return std::make_unique<RuntimeClassifier>(std::move(binding),
-                                               std::move(session),
-                                               std::move(options),
-                                               std::move(engine));
+    return RuntimeClassifier::create_with_engine(
+        std::move(binding), std::move(session), std::move(options),
+        std::move(engine));
 }
 
 }  // namespace detail

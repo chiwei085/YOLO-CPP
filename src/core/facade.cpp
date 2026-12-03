@@ -1,9 +1,12 @@
 #include "yolo/facade.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "yolo/detail/engine.hpp"
@@ -17,22 +20,37 @@ namespace yolo
 namespace
 {
 
-Error unsupported_task_error(TaskKind requested, TaskKind actual,
-                             std::string_view component) {
-    return make_error(
-        ErrorCode::unsupported_task,
-        "The loaded pipeline is bound to a different task.",
-        ErrorContext{
-            .component = std::string{component},
-            .expected = std::to_string(static_cast<int>(requested)),
-            .actual = std::to_string(static_cast<int>(actual)),
-        });
+// The Pipeline method that runs a task, for error messages.
+std::string_view method_for(TaskKind task) {
+    switch (task) {
+        case TaskKind::detect:
+            return "detect()";
+        case TaskKind::classify:
+            return "classify()";
+        case TaskKind::seg:
+            return "segment()";
+        case TaskKind::pose:
+            return "estimate_pose()";
+        case TaskKind::obb:
+            return "detect_obb()";
+    }
+
+    return "run()";
 }
 
-struct ProbeOutcome
-{
-    adapters::ultralytics::AdapterBindingSpec binding{};
-};
+Error unsupported_task_error(TaskKind requested, TaskKind actual,
+                             std::string_view component) {
+    return make_error(ErrorCode::unsupported_task,
+                      "This pipeline's model does not support " +
+                          std::string{method_for(requested)} + "; call " +
+                          std::string{method_for(actual)} +
+                          " or run() instead.",
+                      ErrorContext{
+                          .component = std::string{component},
+                          .expected = std::string{method_for(requested)},
+                          .actual = std::string{method_for(actual)},
+                      });
+}
 
 std::vector<TaskKind> probe_order(TaskKind hint) {
     if (hint == TaskKind::detect) {
@@ -54,32 +72,40 @@ std::vector<TaskKind> probe_order(TaskKind hint) {
     return {TaskKind::seg, TaskKind::classify, TaskKind::detect};
 }
 
-Result<ProbeOutcome> probe_ultralytics_binding(const ModelSpec& spec,
-                                               const SessionOptions& session) {
+Result<adapters::ultralytics::AdapterBindingSpec> probe_ultralytics_binding(
+    const ModelSpec& spec, const detail::SessionDescription& model) {
     Error last_error =
         make_error(ErrorCode::unsupported_model,
                    "No supported adapter recognized this model.",
                    ErrorContext{.component = std::string{"pipeline_probe"}});
 
-    for (const TaskKind candidate : probe_order(spec.task)) {
+    // The task the export says it is comes first, then the caller's hint.
+    std::vector<TaskKind> candidates = probe_order(spec.task);
+    if (model.task.has_value()) {
+        candidates.insert(candidates.begin(), *model.task);
+    }
+
+    for (const TaskKind candidate : candidates) {
         Result<adapters::ultralytics::AdapterBindingSpec> result{};
         if (candidate == TaskKind::detect) {
-            result =
-                adapters::ultralytics::probe_detection_model(spec, session);
+            result = adapters::ultralytics::probe_detection(spec, model.inputs,
+                                                            model.outputs);
         }
         else if (candidate == TaskKind::classify) {
-            result = adapters::ultralytics::probe_classification_model(spec,
-                                                                       session);
+            result = adapters::ultralytics::probe_classification(
+                spec, model.inputs, model.outputs);
         }
         else if (candidate == TaskKind::seg) {
-            result =
-                adapters::ultralytics::probe_segmentation_model(spec, session);
+            result = adapters::ultralytics::probe_segmentation(
+                spec, model.inputs, model.outputs);
         }
         else if (candidate == TaskKind::pose) {
-            result = adapters::ultralytics::probe_pose_model(spec, session);
+            result = adapters::ultralytics::probe_pose(spec, model.inputs,
+                                                       model.outputs);
         }
         else if (candidate == TaskKind::obb) {
-            result = adapters::ultralytics::probe_obb_model(spec, session);
+            result = adapters::ultralytics::probe_obb(spec, model.inputs,
+                                                      model.outputs);
         }
         else {
             result.error = make_error(
@@ -89,8 +115,7 @@ Result<ProbeOutcome> probe_ultralytics_binding(const ModelSpec& spec,
         }
 
         if (result.ok()) {
-            return {.value = ProbeOutcome{.binding = *result.value},
-                    .error = {}};
+            return result;
         }
 
         last_error = std::move(result.error);
@@ -114,49 +139,29 @@ std::vector<RawOutputTensor> to_public_raw_outputs(
 class BoundPipeline final : public Pipeline
 {
 public:
+    using Runner = std::function<InferenceResult(const ImageView&)>;
+
     BoundPipeline(PipelineInfo info, SessionOptions session,
-                  PipelineOptions options,
                   std::shared_ptr<detail::RuntimeEngine> raw_engine,
-                  std::unique_ptr<Detector> detector,
-                  std::unique_ptr<Classifier> classifier,
-                  std::unique_ptr<Segmenter> segmenter,
-                  std::unique_ptr<PoseEstimator> pose_estimator,
-                  std::unique_ptr<OrientedDetector> obb_detector)
+                  Runner runner)
         : info_(std::move(info)),
           session_(std::move(session)),
-          options_(std::move(options)),
           raw_engine_(std::move(raw_engine)),
-          detector_(std::move(detector)),
-          classifier_(std::move(classifier)),
-          segmenter_(std::move(segmenter)),
-          pose_estimator_(std::move(pose_estimator)),
-          obb_detector_(std::move(obb_detector)) {}
+          runner_(std::move(runner)) {}
 
     const PipelineInfo& info() const noexcept override { return info_; }
 
     InferenceResult run(const ImageView& image) const override {
-        if (info_.model.task == TaskKind::detect) {
-            return detector_->run(image);
-        }
-        if (info_.model.task == TaskKind::classify) {
-            return classifier_->run(image);
-        }
-        if (info_.model.task == TaskKind::seg) {
-            return segmenter_->run(image);
-        }
-        if (info_.model.task == TaskKind::pose) {
-            return pose_estimator_->run(image);
-        }
-        if (info_.model.task == TaskKind::obb) {
-            return obb_detector_->run(image);
+        if (!runner_) {
+            return DetectionResult{
+                .detections = {},
+                .metadata = InferenceMetadata{.task = info_.model.task},
+                .error = unsupported_task_error(
+                    info_.model.task, info_.model.task, "pipeline_run"),
+            };
         }
 
-        return DetectionResult{
-            .detections = {},
-            .metadata = InferenceMetadata{.task = info_.model.task},
-            .error = unsupported_task_error(info_.model.task, info_.model.task,
-                                            "pipeline_run"),
-        };
+        return runner_(image);
     }
 
     RawInferenceResult run_raw(const ImageView& image) const override {
@@ -221,81 +226,50 @@ public:
     }
 
     DetectionResult detect(const ImageView& image) const override {
-        if (!detector_) {
-            return DetectionResult{
-                .detections = {},
-                .metadata = InferenceMetadata{.task = TaskKind::detect},
-                .error = unsupported_task_error(
-                    TaskKind::detect, info_.model.task, "pipeline_detect"),
-            };
-        }
-
-        return detector_->run(image);
+        return run_as<DetectionResult>(image, TaskKind::detect,
+                                       "pipeline_detect");
     }
 
     ClassificationResult classify(const ImageView& image) const override {
-        if (!classifier_) {
-            return ClassificationResult{
-                .classes = {},
-                .scores = {},
-                .metadata = InferenceMetadata{.task = TaskKind::classify},
-                .error = unsupported_task_error(
-                    TaskKind::classify, info_.model.task, "pipeline_classify"),
-            };
-        }
-
-        return classifier_->run(image);
+        return run_as<ClassificationResult>(image, TaskKind::classify,
+                                            "pipeline_classify");
     }
 
     SegmentationResult segment(const ImageView& image) const override {
-        if (!segmenter_) {
-            return SegmentationResult{
-                .instances = {},
-                .metadata = InferenceMetadata{.task = TaskKind::seg},
-                .error = unsupported_task_error(TaskKind::seg, info_.model.task,
-                                                "pipeline_segment"),
-            };
-        }
-
-        return segmenter_->run(image);
+        return run_as<SegmentationResult>(image, TaskKind::seg,
+                                          "pipeline_segment");
     }
 
     PoseResult estimate_pose(const ImageView& image) const override {
-        if (!pose_estimator_) {
-            return PoseResult{
-                .poses = {},
-                .metadata = InferenceMetadata{.task = TaskKind::pose},
-                .error = unsupported_task_error(
-                    TaskKind::pose, info_.model.task, "pipeline_pose"),
-            };
-        }
-
-        return pose_estimator_->run(image);
+        return run_as<PoseResult>(image, TaskKind::pose, "pipeline_pose");
     }
 
     ObbResult detect_obb(const ImageView& image) const override {
-        if (!obb_detector_) {
-            return ObbResult{
-                .boxes = {},
-                .metadata = InferenceMetadata{.task = TaskKind::obb},
-                .error = unsupported_task_error(TaskKind::obb, info_.model.task,
-                                                "pipeline_obb"),
-            };
+        return run_as<ObbResult>(image, TaskKind::obb, "pipeline_obb");
+    }
+
+private:
+    // The typed entry points: the bound task's result, or an error when the
+    // pipeline is bound to another task.
+    template <typename TaskResult>
+    TaskResult run_as(const ImageView& image, TaskKind task,
+                      std::string_view component) const {
+        if (!runner_ || info_.model.task != task) {
+            TaskResult result{};
+            result.metadata = InferenceMetadata{.task = task};
+            result.error =
+                unsupported_task_error(task, info_.model.task, component);
+            return result;
         }
 
-        return obb_detector_->run(image);
+        return std::get<TaskResult>(runner_(image));
     }
 
 private:
     PipelineInfo info_{};
     SessionOptions session_{};
-    PipelineOptions options_{};
     std::shared_ptr<detail::RuntimeEngine> raw_engine_{};
-    std::unique_ptr<Detector> detector_{};
-    std::unique_ptr<Classifier> classifier_{};
-    std::unique_ptr<Segmenter> segmenter_{};
-    std::unique_ptr<PoseEstimator> pose_estimator_{};
-    std::unique_ptr<OrientedDetector> obb_detector_{};
+    Runner runner_{};
 };
 
 }  // namespace
@@ -310,56 +284,69 @@ Result<std::unique_ptr<Pipeline>> Pipeline::create(ModelSpec spec,
 Result<std::unique_ptr<Pipeline>> create_pipeline(ModelSpec spec,
                                                   SessionOptions session,
                                                   PipelineOptions options) {
-    const auto probe_result = probe_ultralytics_binding(spec, session);
+    // The model is loaded once, however many adapters are tried on it.
+    auto loaded = detail::OnnxSession::create(spec, session);
+    if (!loaded.ok()) {
+        return {.error = loaded.error};
+    }
+
+    if (spec.labels.empty()) {
+        spec.labels = (*loaded.value)->description().labels;
+    }
+
+    const auto probe_result =
+        probe_ultralytics_binding(spec, (*loaded.value)->description());
     if (!probe_result.ok()) {
-        return {.error = probe_result.error};
+        Error error = probe_result.error;
+        error.message +=
+            " Expected an Ultralytics ONNX export: yolo export "
+            "model=<weights>.pt format=onnx";
+        return {.error = std::move(error)};
     }
 
-    const auto& binding = probe_result.value->binding;
-    auto engine_result = detail::RuntimeEngine::create(binding.model, session);
-    if (!engine_result.ok()) {
-        return {.error = engine_result.error};
-    }
-
-    auto shared_engine =
-        std::shared_ptr<detail::RuntimeEngine>(std::move(*engine_result.value));
+    const auto& binding = *probe_result.value;
+    auto shared_engine = std::make_shared<detail::RuntimeEngine>(
+        binding.model, std::move(*loaded.value));
 
     PipelineInfo info =
         detail::make_pipeline_info(binding, shared_engine->description());
 
-    std::unique_ptr<Detector> detector{};
-    std::unique_ptr<Classifier> classifier{};
-    std::unique_ptr<Segmenter> segmenter{};
-    std::unique_ptr<PoseEstimator> pose_estimator{};
-    std::unique_ptr<OrientedDetector> obb_detector{};
+    // One type-erased runner for whichever task the model is bound to.
+    const auto bind = [](auto task_runtime) -> BoundPipeline::Runner {
+        return [runtime = std::shared_ptr(std::move(task_runtime))](
+                   const ImageView& image) -> InferenceResult {
+            return runtime->run(image);
+        };
+    };
 
-    if (binding.model.task == TaskKind::detect) {
-        detector = detail::create_detector_with_engine(
-            binding, session, options.detection, shared_engine);
-    }
-    else if (binding.model.task == TaskKind::classify) {
-        classifier = detail::create_classifier_with_engine(
-            binding, session, options.classification, shared_engine);
-    }
-    else if (binding.model.task == TaskKind::seg) {
-        segmenter = detail::create_segmenter_with_engine(
-            binding, session, options.segmentation, shared_engine);
-    }
-    else if (binding.model.task == TaskKind::pose) {
-        pose_estimator = detail::create_pose_estimator_with_engine(
-            binding, session, options.pose, shared_engine);
-    }
-    else if (binding.model.task == TaskKind::obb) {
-        obb_detector = detail::create_obb_detector_with_engine(
-            binding, session, options.obb, shared_engine);
+    BoundPipeline::Runner runner{};
+    switch (binding.model.task) {
+        case TaskKind::detect:
+            runner = bind(detail::create_detector_with_engine(
+                binding, session, options.detection, shared_engine));
+            break;
+        case TaskKind::classify:
+            runner = bind(detail::create_classifier_with_engine(
+                binding, session, options.classification, shared_engine));
+            break;
+        case TaskKind::seg:
+            runner = bind(detail::create_segmenter_with_engine(
+                binding, session, options.segmentation, shared_engine));
+            break;
+        case TaskKind::pose:
+            runner = bind(detail::create_pose_estimator_with_engine(
+                binding, session, options.pose, shared_engine));
+            break;
+        case TaskKind::obb:
+            runner = bind(detail::create_obb_detector_with_engine(
+                binding, session, options.obb, shared_engine));
+            break;
     }
 
     return {
-        .value = std::unique_ptr<Pipeline>(new BoundPipeline(
-            std::move(info), std::move(session), std::move(options),
-            std::move(shared_engine), std::move(detector),
-            std::move(classifier), std::move(segmenter),
-            std::move(pose_estimator), std::move(obb_detector))),
+        .value = std::unique_ptr<Pipeline>(
+            new BoundPipeline(std::move(info), std::move(session),
+                              std::move(shared_engine), std::move(runner))),
         .error = {},
     };
 }

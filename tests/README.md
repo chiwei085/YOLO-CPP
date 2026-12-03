@@ -18,9 +18,7 @@ available even when ONNX assets are missing.
 
 The baseline gate is intended to run everywhere:
 
-- configure with `cmake --preset dev --fresh` or `cmake --preset ci --fresh`
-- build `yolo_cpp_tests`
-- run model-free `ctest`
+- run `mcpp test unit component adapter`
 
 This gate should not depend on model assets or Python parity dependencies.
 
@@ -37,10 +35,10 @@ This gate is what the repo treats as release-readiness coverage.
 ## Asset Gate Rules
 
 - `unit`, `component`, and `adapter` tests are model-free by design
-- integration tests are only added when the corresponding model asset exists
-  under `tests/assets/models`
+- integration tests load the model assets under `tests/assets/models` and
+  skip when one cannot be loaded
 - parity runners report missing models as explicit skips instead of failing the
-  regular `ctest` suite
+  regular `mcpp test` suite
 
 ## Checked-In Assets
 
